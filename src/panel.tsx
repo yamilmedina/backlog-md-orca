@@ -13,6 +13,8 @@ const chosenAgent = atom('')
 type Feedback = { id: string } & (
   { kind: 'confirm'; preview: ActionPreview } | { kind: 'error'; title: string; message: string } | { kind: 'created' })
 export const feedback = atom<Feedback | null>(null)
+// Separate, so opening a task to read it keeps a confirmation that is waiting.
+const openError = atom<{ id: string; message: string } | null>(null)
 const busy = atom(false)
 const titles: Record<TaskSnapshot['state'], string> = {
   loading: 'Loading Backlog.md…', ready: 'Backlog.md',
@@ -25,8 +27,10 @@ export function setup(ctx: PanelContext): void {
   let receivedUpdate = false
   ctx.subscriptions.push(plugin.on('tasks.changed', value => {
     receivedUpdate = true
+    // Ids repeat across boards, so a result must not move to another board's ticket.
+    if (read(feedback)?.kind !== 'created' || read(snapshot)?.workspaceId !== value.workspaceId) set(feedback, null)
+    set(openError, null)
     set(snapshot, value)
-    if (read(feedback)?.kind !== 'created') set(feedback, null)
   }))
   // A watch update can arrive before the initial request resolves; keep the newer value.
   void plugin.request('tasks.get').then(value => {
@@ -39,14 +43,15 @@ export function setup(ctx: PanelContext): void {
 }
 
 async function openTask(workspaceId: string, id: string): Promise<void> {
-  set(feedback, null)
+  set(openError, null)
   try { await plugin.request('tasks.open', { workspaceId, id }) }
-  catch (error) { set(feedback, { id, kind: 'error', title: 'Could not open task', message: String(error) }) }
+  catch (error) { set(openError, { id, message: String(error) }) }
 }
 
 async function prepareAction(workspaceId: string, id: string, agent: string, action: 'start' | 'dispatch') {
   const source = read(snapshot)
   set(busy, true)
+  set(openError, null)
   set(feedback, null)
   try {
     const preview = await plugin.request('tasks.prepare', { workspaceId, id, agent, action })
@@ -102,6 +107,7 @@ export default function Panel() {
   const availableAgents = agents(value.settings?.agents ?? 'claude,codex')
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const result = read(feedback)
+  const failedOpen = read(openError)
   const map = boardProjects(value.settings)
   const projects = map.length ? [
     { value: 'all', label: 'All projects' },
@@ -121,7 +127,8 @@ export default function Panel() {
     <Heading>Backlog.md</Heading>
     <Input key="search" label="Search tasks" type="search" placeholder="Search id, title or label"
       value={read(search)} onChange={text => set(search, text)} />
-    {projects.length ? <Select label="Project" value={chosen} options={projects} onChange={value => set(project, value)} /> : null}
+    {projects.length ? <Select label="Project" value={chosen} options={projects}
+      disabled={read(busy)} onChange={value => set(project, value)} /> : null}
     <Select label="Agent" value={agent} options={availableAgents.map(value => ({ value, label: value }))}
       disabled={read(busy)} onChange={value => { set(chosenAgent, value); set(feedback, null) }} />
     {!availableAgents.length ? <Text>No accepted agents in the Agents setting.</Text> : null}
@@ -147,6 +154,7 @@ export default function Panel() {
               <Button disabled={!value.workspaceId || !agent || read(busy) || Boolean(value.settings?.startCommand.trim())}
                 onPress={() => prepareAction(value.workspaceId!, task.id, agent, 'dispatch')}>{`Dispatch worker · ${task.id}`}</Button>
             </Row>
+            {failedOpen?.id === task.id ? <EmptyState title="Could not open task" description={failedOpen.message} /> : null}
             {result?.id === task.id ? <TaskFeedback value={result} /> : null}
           </ListItem>)}
         </List>

@@ -199,3 +199,33 @@ test('the project filter is absent without a usable map and ignores a project th
   assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
   await clean(view)
 })
+
+test('opening a task keeps a pending confirmation, whether or not it opens', async () => {
+  let fail = false
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'tasks.get': ready, 'tasks.prepare': { token: 'reviewed', description: 'workspace.create' },
+    'tasks.open': () => { if (fail) throw hostError('action_failed', 'Task file is missing.'); return { opened: true } }
+  } }) })
+  const row = (id: string) => view.find({ type: 'ListItem', label: new RegExp(id) })!.text
+  await view.press({ text: 'Start in worktree · TASK-001' })
+  await view.press({ text: 'Open task · TASK-001' })
+  assert.match(row('TASK-001'), /Confirm creation/)
+  fail = true
+  await view.press({ text: 'Open task · TASK-002' })
+  assert.match(row('TASK-001'), /Confirm creation/)
+  assert.match(row('TASK-002'), /Task file is missing/)
+  await clean(view)
+})
+
+test('a created message stays through board updates but not on another board with the same id', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'tasks.get': ready, 'tasks.prepare': { token: 'reviewed', description: 'workspace.create' }, 'tasks.confirm': { created: true }
+  } }) })
+  await view.press({ text: 'Start in worktree · TASK-001' })
+  await view.press({ text: 'Confirm creation' })
+  await view.post('tasks.changed', { ...ready })
+  assert.ok(view.find({ type: 'Text', text: /Action created/ }))
+  await view.post('tasks.changed', { ...ready, workspaceId: 'other' })
+  assert.equal(view.find({ type: 'Text', text: /Action created/ }), null)
+  await clean(view)
+})
