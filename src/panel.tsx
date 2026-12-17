@@ -153,7 +153,7 @@ export default function Panel() {
     <FiltersPanel snapshot={value} current={current} />
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
     {!tasks.length ? <EmptyState title={narrowed || filtered ? 'No matching tasks' : 'No tasks to show'}
-      description={narrowed ? `Try another search${filtered ? ', choose another project' : ''} or clear the filters.` : filtered ? 'Choose another project.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
+      description={narrowed ? `Try another search${filtered ? ', choose another project' : ''} or clear the filters.` : filtered ? 'Choose another project.' : value.showDone === true ? `This ${value.projects ? 'board' : 'workspace'} has no active tasks.` : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
     {statuses.map(status => {
       const items = tasks.filter(task => task.status === status)
       return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>

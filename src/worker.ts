@@ -536,8 +536,9 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       // A newer event replaces this one, whatever it finds.
       if (stopped || event !== focusEvent) return
       // Workspaces that show the shared board keep its watcher: only the focused project changes.
+      // The id check catches a boardPath change made while this event was being located.
       // A board that has not loaded, or one that is being switched, is refreshed instead.
-      if (place.kind === 'shared' && current.kind === 'shared' && snapshot.state === 'ready' && refreshing === 0) {
+      if (place.kind === 'shared' && current.kind === 'shared' && place.id === current.id && snapshot.state === 'ready' && refreshing === 0) {
         current = place
         await updateCatalog()
       } else await schedule()

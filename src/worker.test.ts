@@ -1261,3 +1261,36 @@ test('a confirmation is refused when focus moves to another board during its las
     assert.deepEqual(env.created(), [])
   } finally { await own.close() }
 })
+
+test('a boardPath change while a focus is being located keeps the new board', async () => {
+  const env = await sharedWorker()
+  const other = await workspace('shared')
+  let release: (() => void) | undefined
+  try {
+    await mkdir(join(other, 'backlog/tasks'))
+    await writeFile(join(other, 'labels.json'), JSON.stringify(['first-repo']))
+    await env.ready()
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    env.host.respond('workspace.list', async () => {
+      if (++calls === 1) await gate
+      return { workspaces: env.workspaces, truncated: false }
+    })
+    env.host.respond('workspace.readContext', context('main-first'))
+    const moving = env.worker.emit('workspace.changed', { context: context('main-first') })
+    await env.api.settings.set('boardPath', other)
+    // The kit answers requests only after the pending focus event, so read the posts meanwhile.
+    await until(async () => { const last = snapshotsOf(env.worker).at(-1); return last?.workspaceId === other && last.state === 'ready' })
+    release!()
+    await moving
+    await writeFile(join(other, 'title'), 'Changed')
+    await until(async () => (await env.get()).tasks[0]?.title === 'Changed')
+    assert.equal((await env.get()).workspaceId, other)
+    const preview = await env.worker.request('tasks.prepare', { ...env.input, workspaceId: other }) as Preview
+    assert.equal(preview.kind, 'preview')
+  } finally {
+    release?.()
+    await env.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
