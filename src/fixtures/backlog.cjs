@@ -31,6 +31,7 @@ let last = ''
 if (mode === 'shared') setInterval(() => {
   const labels = JSON.parse(fs.readFileSync('labels.json', 'utf8') || '[]')
   const title = fs.existsSync('title') ? fs.readFileSync('title', 'utf8') : 'Example'
-  const next = JSON.stringify({ ...response, tasks: [{ ...task, title, labels }] })
+  const archived = fs.existsSync('archived')
+  const next = JSON.stringify({ ...response, tasks: [{ ...task, title, labels, archived }] })
   if (next !== last) process.stdout.write(last = next)
 }, 10)

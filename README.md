@@ -39,7 +39,7 @@ The descriptions in the second column are Orca's own, from `orca plugin inspect 
 |---|---|---|
 | `storage:own` | Store data in the plugin's own storage folder | Remembers the panel's search text and project filter. |
 | `workspace:read` | Read your projects and workspaces (names, branches, paths and agent status) and the terminals in them, and get notified when they change | Finds the focused workspace and its project, or the workspace and project a shared board needs, and notices when focus changes. |
-| `settings:own` | Read and change the plugin's own settings | Reads the eight settings and reloads them when they change. |
+| `settings:own` | Read and change the plugin's own settings | Reads the seven settings and reloads them when they change. |
 | `workspace:write` | Open and rename your workspaces, hide projects from the sidebar or show them again, focus their terminals, open their files in Orca, and run its built-in commands | Opens a task's Markdown file in the editor, and shows the shared board's workspace. |
 | `workspace:create` | Create workspaces (new Git branches and worktrees) in your projects, local and SSH; a project's setup script runs as its settings say | Creates a worktree for a task, after you confirm. |
 | `agent:launch` | Start and resume agents in your workspaces, local and SSH | Starts the agent you picked in that worktree. |
@@ -60,6 +60,8 @@ You find these under the plugin in Orca's plugin settings.
 | `startCommand` | `""` | Empty creates an Orca worktree. Otherwise the command runs in the project's main workspace. It accepts only the `{id}`, `{num}` and `{agent}` placeholders and refuses any other `{...}`. |
 | `dispatchPrompt` | See below | Multiline prompt for the agent, with `{id}`, `{title}` and `{path}`. The values are inserted as JSON strings, and the prompt marks them as untrusted data. |
 | `agents` | `"claude,codex"` | Comma-separated agent ids offered in the selector. Duplicates and ids Orca does not accept are dropped. |
+
+Changing `boardPath` or `backlogPath` restarts the watcher. The other settings apply without a restart.
 
 Default `dispatchPrompt`:
 
@@ -113,6 +115,7 @@ Task titles, paths and other task text never reach a command line. The watcher r
 - Accepted agent ids are a fixed list in `src/actions.ts`: `claude`, `codebuddy`, `codex`, `qoder`, `qoder-cn`, `qwen-code`, `gemini`, `antigravity`, `opencode`, `opencode2`, `pi`, `mimo-code`, `droid`, `grok`, `devin`, `omp`, `prime-agent`, `copilot`, `cursor`, `kimi`, `muse`, `zcode`, `dsh`, `jcode`, `kiro`, `hermes`. The agent must also be installed and available in Orca. Agents added to Orca later need a plugin update.
 - Only task lists with `schemaVersion: 1` are read. The status order comes from the CLI when it provides one. Otherwise a small parser reads `backlog/config.yml`; it understands one-line flow lists and indented lists, but not YAML anchors, aliases or block scalars.
 - Only one board is watched, the focused workspace's own or the shared one; boards are not combined.
+- The watcher also restarts when focus moves while the board is still loading or has failed. A board created while its workspace is focused (`backlog init`) appears after you focus another workspace and come back.
 - A shared board must be a folder on this computer, and its projects must be local Git projects. **Open task** needs `boardPath` to be the workspace folder itself, not a folder inside it. Tickets are matched to projects by label only: a label that differs from the Orca project name (`web` for `web-app`) is not matched, so the ticket asks every time. Rename the label or the project. A workspace's own board is recognized only when the workspace is local.
 - With a shared board, **Start in worktree** gives the agent no prompt, so it does not know where the board is. Use **Dispatch worker** for that.
 - The last configured status counts as done, whatever its name.

@@ -298,3 +298,26 @@ test('a created message stays through board updates but not on another board wit
   assert.equal(view.find({ type: 'Text', text: /Action created/ }), null)
   await clean(view)
 })
+
+test('a result that arrives after a board switch is not drawn on the new board', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let fail = false
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'tasks.get': ready, 'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create' },
+    'tasks.confirm': async () => { await gate; if (fail) throw hostError('action_failed', 'Late failure.'); return { created: true } }
+  } }) })
+  for (const outcome of ['created', 'failed']) {
+    fail = outcome === 'failed'
+    await view.press({ text: 'Start in worktree · TASK-001' })
+    const pressed = view.press({ text: 'Confirm creation' })
+    await view.post('tasks.changed', { ...ready, workspaceId: `other-${outcome}` })
+    release()
+    await pressed
+    assert.equal(view.find({ type: 'Text', text: /Action created/ }), null)
+    assert.equal(view.find({ type: 'EmptyState', label: 'Could not create it' }), null)
+    assert.equal(view.find({ type: 'Button', text: 'Confirm creation' }), null)
+    await view.post('tasks.changed', ready)
+  }
+  await clean(view)
+})

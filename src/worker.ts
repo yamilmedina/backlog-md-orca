@@ -191,6 +191,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
   let generation = 0
   let stopped = false
   let focused: string | null | undefined
+  // Counts focus events, so an answer that was asked for before the latest one can be told from it.
+  let focusEvent = 0
+  // Refreshes that are queued or running: a board switch is under way while this is not zero.
+  let refreshing = 0
   let queue = Promise.resolve()
   let settings = { ...DEFAULT_SETTINGS }
   // Where the tasks come from: the focused workspace's own board, or the one shared board. A shared
@@ -205,17 +209,17 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     return first !== null && first === second
   }
   // A local workspace with a board of its own shows it, unless it is the shared board's own folder.
-  const locate = async (): Promise<Source> => {
+  const locate = async (focus: string | null): Promise<Source> => {
     const board = settings.boardPath.trim()
-    if (!board) return { kind: 'workspace', id: focused ?? null }
+    if (!board) return { kind: 'workspace', id: focus }
     let root = ''
     let invalid: string | undefined
     try { root = boardRoot(board, io.home) } catch (error) { invalid = (error as Error).message }
-    if (focused) {
+    if (focus) {
       try {
         const { workspaces } = await orca.host.call('workspace.list')
-        const own = workspaces.find(item => item.id === focused)
-        if (own && (own.hostId ?? 'local') === 'local' && await hasBoard(own.path) && !(root && await sameFolder(own.path, root))) return { kind: 'workspace', id: focused }
+        const own = workspaces.find(item => item.id === focus)
+        if (own && (own.hostId ?? 'local') === 'local' && await hasBoard(own.path) && !(root && await sameFolder(own.path, root))) return { kind: 'workspace', id: focus }
       } catch { /* Without the workspace list, the shared board is shown. */ }
     }
     return { kind: 'shared', id: board, root, invalid }
@@ -262,11 +266,19 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       }
     } catch { /* Without Orca's lists the panel just draws no project filter. */ }
     // Rapid focus changes finish in any order: only the latest request counts.
-    if (request === catalogRequest) catalog = next
+    if (request !== catalogRequest) return false
+    catalog = next
+    return true
+  }
+  // Tickets are published with the last known catalog; the new one follows when it arrives and is still current.
+  const updateCatalog = async (token?: number) => {
+    const before = JSON.stringify(catalog)
+    if (!await loadCatalog() || stopped || (token !== undefined && token !== generation)) return
+    if (JSON.stringify(catalog) !== before && current.kind === 'shared' && snapshot.state === 'ready') publish('ready', snapshot.message, snapshot.tasks, snapshot.statuses)
   }
   const publish = (state: TaskSnapshot['state'], message: string, tasks: BacklogTask[] = [], statuses: string[] = []) => {
     const projects = current.kind === 'shared' && state === 'ready' && catalog ? {
-      projects: [...new Set(catalog.names.filter(name => tasks.some(task => hasLabel(task.labels, name))))].sort(),
+      projects: [...new Set(catalog.names.filter(name => tasks.some(task => !task.archived && hasLabel(task.labels, name))))].sort(),
       focusedProject: catalog.focusedProject
     } : {}
     snapshot = { state, workspaceId: source(), tasks, statuses, message, settings: { ...settings }, showDone: settings.showDone, ...projects }
@@ -292,10 +304,12 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       settings = next
       let root: string
       // With a shared board a failed read only costs the project filter, so it must not break the list.
+      const seen = focusEvent
       const context = await orca.host.call('workspace.readContext').catch(error => { if (!settings.boardPath.trim()) throw error; return null })
       if (stopped || token !== generation) return
-      focused = context?.workspaceId ?? null
-      const place = await locate()
+      // An answer asked for before a focus event must not undo it.
+      if (seen === focusEvent) focused = context?.workspaceId ?? null
+      const place = await locate(focused ?? null)
       if (stopped || token !== generation) return
       current = place
       if (place.kind === 'shared') {
@@ -351,8 +365,9 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
               // CLI-provided configured statuses take precedence over the limited YAML fallback.
               const statuses = stringList(response.statuses) ? response.statuses :
                 configStatuses(await readFile(join(root, 'backlog/config.yml'), 'utf8'))
-              if (current.kind === 'shared') await loadCatalog()
-              if (!stopped && token === generation && !failed) publish('ready', '', tasks, statuses)
+              if (stopped || token !== generation || failed) return
+              publish('ready', '', tasks, statuses)
+              if (current.kind === 'shared') void updateCatalog(token)
             }).catch(error => fail(`Backlog CLI error: ${String(error)}`))
           }
         } catch (error) { fail(`Backlog CLI error: ${String(error)}`) }
@@ -367,7 +382,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
   }
   const schedule = () => {
     const token = ++generation
-    queue = queue.then(() => refresh(token))
+    refreshing++
+    queue = queue.then(() => refresh(token)).finally(() => { refreshing-- })
     return queue
   }
   const handler = orca.panels.handle('tasks.get', () => snapshot)
@@ -488,10 +504,14 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     const item = pending.get(token)
     pending.delete(token)
     if (!item || item.generation !== generation || item.settings !== JSON.stringify(settings)) throw new Error('Confirmation expired. Prepare the action again.')
+    const started = generation
     const action = await prepare(item.input)
     if (action.choose) throw new Error('Action changed. Review a new confirmation.')
     const { operation } = action
     if (JSON.stringify(action) !== JSON.stringify(item.action)) throw new Error('Action changed. Review a new confirmation.')
+    // A focus change may not have reached a refresh yet: look at the latest focus right before creating.
+    const place = await locate(focused ?? null)
+    if (stopped || started !== generation || place.kind !== current.kind || place.id !== current.id) throw new Error('Workspace changed. Prepare the action again.')
     if (operation.method === 'workspace.create') await orca.host.call('workspace.create', operation.params)
     else await orca.host.call('terminal.create', operation.params)
     return { created: true as const }
@@ -499,6 +519,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
   const settingsListener = orca.grantedCapabilities.includes('settings:own')
     ? orca.settings.onDidChange(() => {
       // Share the workspace queue so settings cannot race a focus change or another read.
+      refreshing++
       queue = queue.then(async () => {
         if (stopped) return
         const next = await readSettings()
@@ -507,25 +528,27 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
         settings = next
         if (restart) await refresh(++generation)
         else publish(snapshot.state, snapshot.message, snapshot.tasks, snapshot.statuses)
-      }).catch(error => orca.log(`Could not reload Backlog.md settings: ${String(error)}`))
+      }).catch(error => orca.log(`Could not reload Backlog.md settings: ${String(error)}`)).finally(() => { refreshing-- })
     }) : undefined
   const listener = orca.events.on('workspace.changed', ({ context }) => {
     // Terminal/name changes emit this event too: retain the watcher when focus is unchanged.
     const next = context?.workspaceId ?? null
     if (next === focused) return
     focused = next
-    queue = queue.then(async () => {
-      if (stopped) return
-      const place = await locate()
+    const event = ++focusEvent
+    // Without a shared board every focus change is a new board: supersede at once.
+    if (!settings.boardPath.trim()) return schedule()
+    return (async () => {
+      const place = await locate(next)
+      // A newer event replaces this one, whatever it finds.
+      if (stopped || event !== focusEvent) return
       // Workspaces that show the shared board keep its watcher: only the focused project changes.
-      // A board that has not loaded is retried instead.
-      if (place.kind === 'shared' && current.kind === 'shared' && snapshot.state === 'ready') {
+      // A board that has not loaded, or one that is being switched, is refreshed instead.
+      if (place.kind === 'shared' && current.kind === 'shared' && snapshot.state === 'ready' && refreshing === 0) {
         current = place
-        await loadCatalog()
-        if (!stopped && snapshot.state === 'ready') publish('ready', snapshot.message, snapshot.tasks, snapshot.statuses)
-      } else await refresh(++generation)
-    }).catch(error => orca.log(`Could not follow the focused workspace: ${String(error)}`))
-    return queue
+        await updateCatalog()
+      } else await schedule()
+    })().catch(error => orca.log(`Could not follow the focused workspace: ${String(error)}`))
   })
   stopActive = async () => {
     stopped = true

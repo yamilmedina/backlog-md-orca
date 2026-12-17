@@ -60,23 +60,27 @@ async function prepareAction(input: ActionInput) {
   set(busy, true)
   set(openError, null)
   set(feedback, null)
+  // Ids repeat across boards: an answer for the board that was shown when the button was pressed is dropped.
+  const moved = () => read(snapshot)?.workspaceId !== source?.workspaceId
   try {
     const preview = await plugin.request('tasks.prepare', input)
+    if (moved()) return
     if (!sameBoard(read(snapshot), source)) throw new Error('The tasks changed. Try again.')
-    if (preview.kind === 'choose') { set(pick, ''); set(feedback, { id, kind: 'choose', choice: preview, input: { ...input, projectId: undefined } }) }
+    if (preview.kind === 'choose') { set(pick, ''); set(feedback, { id, kind: 'choose', choice: preview, input }) }
     else set(feedback, { id, kind: 'confirm', preview })
   }
-  catch (error) { set(feedback, { id, kind: 'error', title: 'Could not prepare the action', message: String(error) }) }
+  catch (error) { if (!moved()) set(feedback, { id, kind: 'error', title: 'Could not prepare the action', message: String(error) }) }
   finally { set(busy, false) }
 }
 async function confirmAction(id: string, preview: ActionPreview) {
   if (read(busy)) return
   set(feedback, null)
   set(busy, true)
+  const board = read(snapshot)?.workspaceId
   try {
     await plugin.request('tasks.confirm', { token: preview.token })
-    set(feedback, { id, kind: 'created' })
-  } catch (error) { set(feedback, { id, kind: 'error', title: 'Could not create it', message: String(error) }) }
+    if (read(snapshot)?.workspaceId === board) set(feedback, { id, kind: 'created' })
+  } catch (error) { if (read(snapshot)?.workspaceId === board) set(feedback, { id, kind: 'error', title: 'Could not create it', message: String(error) }) }
   finally { set(busy, false) }
 }
 

@@ -902,6 +902,11 @@ test('a focus change keeps a reviewed action valid and does not count as a chang
 })
 
 // A code workspace with a Backlog.md board of its own, listed next to the shared environment's workspaces.
+// The actions fixture sends a To Do list and then a Done list: wait for the last one.
+const shows = (env: { get: () => Promise<TaskSnapshot> }, id: string) => async () => {
+  const snapshot = await env.get()
+  return snapshot.workspaceId === id && snapshot.state === 'ready' && snapshot.tasks[0]?.status === 'Done'
+}
 async function ownBoard(env: Awaited<ReturnType<typeof sharedWorker>>, extra: Record<string, unknown> = {}, mode = 'actions') {
   const path = await workspace(mode)
   await mkdir(join(path, 'backlog/tasks'))
@@ -924,7 +929,7 @@ test('a local workspace with its own board shows it as without a shared board, a
     assert.equal(shared.workspaceId, env.board)
     assert.equal(shared.tasks[0].title, 'Example')
     await own.focus('own')
-    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await until(shows(env, 'own'))
     const snapshot = await env.get()
     assert.match(snapshot.tasks[0].title, /Untrusted/)
     assert.equal('projects' in snapshot, false)
@@ -996,7 +1001,7 @@ test('a confirmation from one board is refused after switching to the other', as
     await env.ready()
     const shared = await env.worker.request('tasks.prepare', env.input) as Preview
     await own.focus('own')
-    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await until(shows(env, 'own'))
     await assert.rejects(env.worker.request('tasks.confirm', { token: shared.token }), /expired/)
     await assert.rejects(env.worker.request('tasks.prepare', env.input), /no longer/)
     const mine = await env.worker.request('tasks.prepare', { ...actionInput, workspaceId: 'own' }) as Preview
@@ -1014,7 +1019,7 @@ test('with an invalid boardPath a workspace with its own board still works and t
     await until(async () => (await env.get()).state === 'no-backlog')
     assert.match((await env.get()).message, /absolute path/)
     await own.focus('own')
-    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await until(shows(env, 'own'))
     await own.focus('code')
     await until(async () => (await env.get()).state === 'no-backlog')
     assert.match((await env.get()).message, /absolute path/)
@@ -1043,6 +1048,150 @@ test('a workspace that records no host counts as local for its own board', async
   try {
     await env.ready()
     await own.focus('own')
-    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await until(shows(env, 'own'))
   } finally { await own.close() }
+})
+
+test('with no shared board a focus change refuses a confirmation at once, even while the queue is busy', async () => {
+  const env = await actionWorker()
+  try {
+    const preview = await env.worker.request('tasks.prepare', actionInput) as Preview
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    env.host.respond('settings.get', async () => { await gate; return { settings: { agents: 'codex,claude' } } })
+    await env.api.settings.set('counterStatus', 'Done')
+    await delay(20)
+    env.host.respond('workspace.readContext', context('two'))
+    const moving = env.worker.emit('workspace.changed', { context: context('two') })
+    await assert.rejects(env.worker.request('tasks.confirm', { token: preview.token }), /expired/)
+    release()
+    await moving
+    assert.equal(env.host.callsOf('workspace.create').length, 0)
+  } finally { await env.close() }
+})
+
+test('with no shared board rapid focus changes make one loading pass', async () => {
+  const env = await actionWorker()
+  try {
+    const loading = () => snapshotsOf(env.worker).filter(item => item.state === 'loading').length
+    const before = loading()
+    const moves = ['two', 'one', 'two', 'one'].map(id => env.worker.emit('workspace.changed', { context: context(id) }))
+    await Promise.all(moves)
+    await until(async () => (await env.worker.request('tasks.get')).tasks[0]?.status === 'Done')
+    assert.ok(loading() - before <= 1)
+  } finally { await env.close() }
+})
+
+test('a newer focus event replaces older ones that are still being located', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    const pid = await readFile(join(env.board, 'watch.pid'), 'utf8')
+    const loading = () => snapshotsOf(env.worker).filter(item => item.state === 'loading').length
+    const before = loading()
+    env.host.respond('workspace.readContext', context('main-first'))
+    await Promise.all(['own', 'main-first', 'own', 'main-first'].map(id => env.worker.emit('workspace.changed', { context: context(id) })))
+    assert.equal((await env.get()).workspaceId, env.board)
+    assert.equal((await env.get()).focusedProject, 'first-repo')
+    assert.equal(loading(), before)
+    assert.equal(await readFile(join(env.board, 'watch.pid'), 'utf8'), pid)
+    assert.equal(await exists(join(env.board, 'watch.stopped')), false)
+  } finally { await own.close() }
+})
+
+test('a refresh that is moving to another board is replaced by a newer focus on the shared board', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    await own.focus('own')
+    await until(shows(env, 'own'))
+    env.host.respond('workspace.readContext', context('main-second'))
+    const toBoard = env.worker.emit('workspace.changed', { context: context('main-first') })
+    const away = env.worker.emit('workspace.changed', { context: context('own') })
+    const back = env.worker.emit('workspace.changed', { context: context('main-second') })
+    await Promise.all([toBoard, away, back])
+    await until(async () => (await env.get()).workspaceId === env.board && (await env.get()).state === 'ready')
+    assert.equal((await env.get()).focusedProject, 'second-repo')
+  } finally { await own.close() }
+})
+
+test('an older readContext answer never overwrites a newer focus event', async () => {
+  const env = await sharedWorker({}, ['first-repo', 'second-repo'])
+  try {
+    await env.ready()
+    // The first answer is slow and already out of date when it arrives.
+    let asked = 0
+    env.host.respond('workspace.readContext', async () => {
+      if (asked++ > 0) return context('main-first')
+      await delay(150)
+      return context('code')
+    })
+    await env.api.settings.set('backlogPath', fixture)
+    await delay(40)
+    await env.worker.emit('workspace.changed', { context: context('main-first') })
+    await until(async () => (await env.get()).focusedProject === 'first-repo')
+    await delay(300)
+    await env.ready()
+    assert.equal((await env.get()).focusedProject, 'first-repo')
+  } finally { await env.close() }
+})
+
+test('a confirmation is refused as soon as focus moves to a workspace that shows another board, but not to one that shows the same', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    const reviewed = await env.worker.request('tasks.prepare', env.input) as Preview
+    // The move has not finished: Orca is still answering the workspace list for it.
+    let release!: () => void
+    let gate: Promise<void> | undefined = new Promise<void>(resolve => { release = resolve })
+    env.host.respond('workspace.list', async () => {
+      const wait = gate
+      gate = undefined
+      await wait
+      return { workspaces: env.workspaces, truncated: false }
+    })
+    env.host.respond('workspace.readContext', context('own'))
+    const moving = env.worker.emit('workspace.changed', { context: context('own') })
+    await assert.rejects(env.worker.request('tasks.confirm', { token: reviewed.token }), /expired|changed/)
+    release()
+    await moving
+    assert.deepEqual(env.created(), [])
+    await until(shows(env, 'own'))
+    await own.focus('main-first')
+    await until(async () => (await env.get()).workspaceId === env.board && (await env.get()).state === 'ready')
+    const next = await env.worker.request('tasks.prepare', env.input) as Preview
+    const sibling = env.worker.emit('workspace.changed', { context: context('main-second') })
+    env.host.respond('workspace.readContext', context('main-second'))
+    await env.worker.request('tasks.confirm', { token: next.token })
+    await sibling
+    assert.equal(env.created().length, 1)
+  } finally { await own.close() }
+})
+
+test('a slow or silent project list does not delay the tickets or a switch to an own board', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    env.host.respond('project.list', async () => { await delay(2500); return { projects: env.projects, truncated: false } })
+    await writeFile(join(env.board, 'title'), 'Changed')
+    await until(async () => (await env.get()).tasks[0]?.title === 'Changed')
+    void env.worker.emit('workspace.changed', { context: context('own') })
+    env.host.respond('workspace.readContext', context('own'))
+    await until(shows(env, 'own'))
+  } finally { await own.close() }
+})
+
+test('archived tickets do not name a project', async () => {
+  const env = await sharedWorker({}, ['first-repo'])
+  try {
+    await env.ready()
+    assert.deepEqual((await env.get()).projects, ['first-repo'])
+    await writeFile(join(env.board, 'archived'), 'yes')
+    await until(async () => (await env.get()).tasks[0]?.archived === true)
+    assert.deepEqual((await env.get()).projects, [])
+  } finally { await env.close() }
 })
