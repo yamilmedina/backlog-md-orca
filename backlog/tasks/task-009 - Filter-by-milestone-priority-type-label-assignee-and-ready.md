@@ -4,14 +4,13 @@ title: Filter by milestone, priority, type, label, assignee and ready
 status: In Progress
 assignee: []
 created_date: '2026-12-17T17:38:04Z'
-updated_date: '2026-12-17T17:38:04Z'
+updated_date: '2026-12-17T17:53:50Z'
 labels:
   - panel
   - worker
   - tests
   - docs
-dependencies:
-  - TASK-008
+dependencies: []
 documentation:
   - backlog/docs/doc-001 - Design-—-Backlog.md-panel-for-Orca.md
 priority: high
@@ -32,3 +31,9 @@ Search is the only way to narrow a long list. The task list already carries mile
 - [ ] #4 Editing the board config or a milestone updates statuses, filters and titles without a ticket change
 - [ ] #5 A remembered value that no longer exists does not hide tickets
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Filters cover only the statuses the panel shows. The last status stays hidden unless showDone is on, as before.
+<!-- SECTION:NOTES:END -->

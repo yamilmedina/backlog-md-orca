@@ -1,10 +1,10 @@
 ---
 id: TASK-008
 title: Show every status, with the last one collapsed
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-12-17T17:38:04Z'
-updated_date: '2026-12-17T17:38:04Z'
+updated_date: '2026-12-17T17:53:50Z'
 labels:
   - panel
   - tests
@@ -28,3 +28,9 @@ The panel hides the last status unless showDone is on, so a board with four stat
 - [ ] #2 The last status starts collapsed; with showDone on it starts open
 - [ ] #3 Search finds tickets in the last status
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Dropped by the user: the last status does not need a section, showDone already covers it.
+<!-- SECTION:NOTES:END -->
