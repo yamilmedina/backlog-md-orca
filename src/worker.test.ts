@@ -900,3 +900,149 @@ test('a focus change keeps a reviewed action valid and does not count as a chang
     assert.equal(sameBoard(before, { ...before, workspaceId: 'other' }), false)
   } finally { await env.close() }
 })
+
+// A code workspace with a Backlog.md board of its own, listed next to the shared environment's workspaces.
+async function ownBoard(env: Awaited<ReturnType<typeof sharedWorker>>, extra: Record<string, unknown> = {}, mode = 'actions') {
+  const path = await workspace(mode)
+  await mkdir(join(path, 'backlog/tasks'))
+  await writeFile(join(path, 'backlog/tasks/task-007 - Own.md'), '# Own')
+  env.workspaces.push({ ...row('own', path), kind: 'worktree', projectId: 'p-first', ...extra })
+  env.host.respond('workspace.list', { workspaces: env.workspaces, truncated: false })
+  const focus = async (id: string | null) => {
+    env.host.respond('workspace.readContext', id ? context(id) : null)
+    await env.worker.emit('workspace.changed', { context: id ? context(id) : null })
+  }
+  return { path, focus, async close() { await env.close(); await rm(path, { recursive: true, force: true }) } }
+}
+
+test('a local workspace with its own board shows it as without a shared board, and every other workspace shows the shared one', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    const shared = await env.get()
+    assert.equal(shared.workspaceId, env.board)
+    assert.equal(shared.tasks[0].title, 'Example')
+    await own.focus('own')
+    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    const snapshot = await env.get()
+    assert.match(snapshot.tasks[0].title, /Untrusted/)
+    assert.equal('projects' in snapshot, false)
+    assert.equal('focusedProject' in snapshot, false)
+    assert.ok(await exists(join(env.board, 'watch.stopped')))
+    // Start and Dispatch behave as without a shared board: the project of this workspace, no question, no project line.
+    for (const action of ['start', 'dispatch'] as const) {
+      const preview = await env.worker.request('tasks.prepare', { ...actionInput, workspaceId: 'own', action }) as Preview
+      assert.equal(preview.kind, 'preview')
+      assert.equal(preview.description.startsWith('Project:'), false)
+      await env.worker.request('tasks.confirm', { token: preview.token })
+    }
+    const [start, dispatch] = env.created() as { projectId: string; prompt?: string }[]
+    assert.equal(start.projectId, 'p-first')
+    assert.equal(dispatch.prompt!.includes('Backlog.md board in'), false)
+    await assert.rejects(env.worker.request('tasks.prepare', { ...actionInput, workspaceId: 'own', projectId: 'p-first' }), /projectId/)
+    // Open stays in its own workspace and shows no other one.
+    await env.worker.request('tasks.open', { workspaceId: 'own', id: 'TASK-007' })
+    assert.deepEqual(env.host.callsOf('editor.open'), [{ workspaceId: 'own', path: 'backlog/tasks/task-007 - Own.md' }])
+    assert.deepEqual(env.host.callsOf('workspace.open'), [])
+    // Moving to any workspace without a board of its own shows the shared board again.
+    await own.focus('main-first')
+    await until(async () => (await env.get()).workspaceId === env.board && (await env.get()).state === 'ready')
+    assert.equal((await env.get()).tasks[0].title, 'Example')
+    assert.equal((await env.get()).focusedProject, 'first-repo')
+    await own.focus(null)
+    assert.equal((await env.get()).workspaceId, env.board)
+    assert.deepEqual(env.worker.refusals, [])
+  } finally { await own.close() }
+})
+
+test('moving between workspaces that show the shared board never restarts it, and the board workspace itself counts', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env, { hostId: 'ssh:box' })
+  const link = join(tmpdir(), `backlog-link-${Date.now()}`)
+  try {
+    await env.ready()
+    await symlink(env.board, link)
+    env.workspaces.push({ ...row('link', link), kind: 'worktree', projectId: 'p-board' })
+    const pid = await readFile(join(env.board, 'watch.pid'), 'utf8')
+    // The board's own workspace (by real path, also through a link), a remote workspace and no workspace.
+    for (const id of ['board', 'link', 'own', null, 'remote-board', 'code']) {
+      await own.focus(id)
+      assert.equal((await env.get()).workspaceId, env.board)
+      assert.equal((await env.get()).state, 'ready')
+    }
+    assert.equal(await readFile(join(env.board, 'watch.pid'), 'utf8'), pid)
+    assert.equal(await exists(join(env.board, 'watch.stopped')), false)
+    assert.equal(await exists(join(own.path, 'watch.pid')), false)
+  } finally { await rm(link, { force: true }); await own.close() }
+})
+
+test('a board that has not loaded is retried when focus moves to another workspace without a board of its own', async () => {
+  const env = await sharedWorker({}, [], 'error')
+  const own = await ownBoard(env)
+  try {
+    await until(async () => (await env.get()).state === 'cli-error')
+    await writeFile(join(env.board, 'mode'), 'shared')
+    await own.focus('main-first')
+    await env.ready()
+    assert.equal((await env.get()).workspaceId, env.board)
+  } finally { await own.close() }
+})
+
+test('a confirmation from one board is refused after switching to the other', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    const shared = await env.worker.request('tasks.prepare', env.input) as Preview
+    await own.focus('own')
+    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await assert.rejects(env.worker.request('tasks.confirm', { token: shared.token }), /expired/)
+    await assert.rejects(env.worker.request('tasks.prepare', env.input), /no longer/)
+    const mine = await env.worker.request('tasks.prepare', { ...actionInput, workspaceId: 'own' }) as Preview
+    await own.focus('main-first')
+    await until(async () => (await env.get()).workspaceId === env.board && (await env.get()).state === 'ready')
+    await assert.rejects(env.worker.request('tasks.confirm', { token: mine.token }), /expired/)
+    assert.deepEqual(env.created(), [])
+  } finally { await own.close() }
+})
+
+test('with an invalid boardPath a workspace with its own board still works and the others show the reason', async () => {
+  const env = await sharedWorker({ boardPath: 'relative/board' })
+  const own = await ownBoard(env)
+  try {
+    await until(async () => (await env.get()).state === 'no-backlog')
+    assert.match((await env.get()).message, /absolute path/)
+    await own.focus('own')
+    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+    await own.focus('code')
+    await until(async () => (await env.get()).state === 'no-backlog')
+    assert.match((await env.get()).message, /absolute path/)
+    assert.equal((await env.get()).workspaceId, 'relative/board')
+  } finally { await own.close() }
+})
+
+test('an own board needs a local workspace: a workspace without backlog/config.yml shows the shared board', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    await rm(join(own.path, 'backlog/config.yml'))
+    await own.focus('own')
+    assert.equal((await env.get()).workspaceId, env.board)
+    env.host.respond('workspace.list', () => { throw hostError('action_failed', 'Orca is busy.') })
+    await own.focus('code')
+    assert.equal((await env.get()).workspaceId, env.board)
+    assert.equal((await env.get()).state, 'ready')
+  } finally { await own.close() }
+})
+
+test('a workspace that records no host counts as local for its own board', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env, { hostId: null })
+  try {
+    await env.ready()
+    await own.focus('own')
+    await until(async () => (await env.get()).workspaceId === 'own' && (await env.get()).state === 'ready')
+  } finally { await own.close() }
+})

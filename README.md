@@ -8,7 +8,7 @@ Browse and start Backlog.md tasks from Orca's right sidebar. The panel shows the
 
 - Orca 1.4.259 or newer (`engines.orca` in the manifest).
 - The Backlog.md CLI, with version-1 JSON task lists and `--watch`. The plugin was developed against Backlog.md 1.55.3.
-- A workspace with `backlog/config.yml`. Each worktree reads its own tasks, unless you set a [shared board](#shared-board). The plugin never changes a task's status.
+- A workspace with `backlog/config.yml`. Each worktree reads its own tasks, unless you set a [shared board](#shared-board); a workspace that has its own board still shows it then. The plugin never changes a task's status.
 
 The worker looks for the `backlog` executable in this order: the `backlogPath` setting (an absolute path), `/opt/homebrew/bin/backlog`, `/usr/local/bin/backlog`, `~/.bun/bin/backlog`, `<npm prefix -g>/bin/backlog`, and finally the absolute path printed by `$SHELL -lc 'command -v backlog'` (`/bin/zsh` when `SHELL` is unset). It skips candidates that are not executable files. The login-shell step finds the CLI when Orca was launched from Finder with a short PATH. If nothing is found, the panel asks you to install Backlog.md or set `backlogPath`.
 
@@ -83,7 +83,8 @@ Use this when one Backlog.md board, in its own folder, holds tickets for several
 
 How it behaves:
 
-- The panel, search and counter show that board whichever workspace is focused. If the board has not loaded, focusing another workspace tries again.
+- The panel, search and counter show that board whichever workspace is focused, and moving between those workspaces never restarts the watcher. If the board has not loaded, focusing another workspace tries again.
+- **A workspace's own board wins.** A focused local workspace that has its own `backlog/config.yml` shows that board, exactly as when `boardPath` is empty: no project filter, and **Open task**, **Start in worktree** and **Dispatch worker** use that workspace and its project. Every other workspace, and no workspace at all, shows the shared board. The shared board's own folder keeps the shared behavior, and the watcher is restarted only when you switch between the two boards. A confirmation prepared on one board is refused after you switch to the other. If `boardPath` is invalid, a workspace with its own board still works and the others show the reason.
 - **Project** filters the list. **Current workspace** is the default: it shows the tickets that carry the label of the focused workspace's project (a worktree has its main checkout's project), and it follows the focus as you switch workspaces. The other choices are **All projects**, one entry per project a ticket label names, and **No project** for tickets that name none. A ticket with two project labels shows under both, and a focused project with no tickets shows every ticket. A project you choose stays chosen across workspace switches until you pick **Current workspace** again. The counter still counts the whole board.
 - **Open task** switches to the Orca workspace whose folder is `boardPath` and opens the file there, so add that folder to Orca as a project.
 - **Start in worktree** and **Dispatch worker** use the local Git project whose name equals one of the ticket's labels (case and outer spaces are ignored), not the focused one. The confirmation shows the project's name and path.
@@ -111,8 +112,8 @@ Task titles, paths and other task text never reach a command line. The watcher r
 - Dispatch is unavailable while `startCommand` is set. A custom command creates its workspace outside Orca, so the plugin has no way to send a prompt to it.
 - Accepted agent ids are a fixed list in `src/actions.ts`: `claude`, `codebuddy`, `codex`, `qoder`, `qoder-cn`, `qwen-code`, `gemini`, `antigravity`, `opencode`, `opencode2`, `pi`, `mimo-code`, `droid`, `grok`, `devin`, `omp`, `prime-agent`, `copilot`, `cursor`, `kimi`, `muse`, `zcode`, `dsh`, `jcode`, `kiro`, `hermes`. The agent must also be installed and available in Orca. Agents added to Orca later need a plugin update.
 - Only task lists with `schemaVersion: 1` are read. The status order comes from the CLI when it provides one. Otherwise a small parser reads `backlog/config.yml`; it understands one-line flow lists and indented lists, but not YAML anchors, aliases or block scalars.
-- Only one board is watched, the focused workspace's or the shared one; boards are not combined.
-- A shared board must be a folder on this computer, and its projects must be local Git projects. **Open task** needs `boardPath` to be the workspace folder itself, not a folder inside it.
+- Only one board is watched, the focused workspace's own or the shared one; boards are not combined.
+- A shared board must be a folder on this computer, and its projects must be local Git projects. **Open task** needs `boardPath` to be the workspace folder itself, not a folder inside it. Tickets are matched to projects by label only: a label that differs from the Orca project name (`web` for `web-app`) is not matched, so the ticket asks every time. Rename the label or the project. A workspace's own board is recognized only when the workspace is local.
 - With a shared board, **Start in worktree** gives the agent no prompt, so it does not know where the board is. Use **Dispatch worker** for that.
 - The last configured status counts as done, whatever its name.
 
