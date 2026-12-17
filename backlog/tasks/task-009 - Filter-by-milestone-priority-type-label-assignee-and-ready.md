@@ -1,10 +1,10 @@
 ---
 id: TASK-009
 title: Filter by milestone, priority, type, label, assignee and ready
-status: In Progress
+status: In Review
 assignee: []
 created_date: '2026-12-17T17:38:04Z'
-updated_date: '2026-12-17T17:53:50Z'
+updated_date: '2026-12-17T22:29:42Z'
 labels:
   - panel
   - worker
@@ -25,15 +25,15 @@ Search is the only way to narrow a long list. The task list already carries mile
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A collapsible Filters section offers a filter only for fields that tickets on the board use, plus ready only
-- [ ] #2 Milestones show their titles; priorities and types follow the order and spelling of the board config
-- [ ] #3 Filters combine with each other and with search, can be cleared at once, and are remembered for the same board only
-- [ ] #4 Editing the board config or a milestone updates statuses, filters and titles without a ticket change
-- [ ] #5 A remembered value that no longer exists does not hide tickets
+- [x] #1 A collapsible Filters section offers a filter only for fields that tickets on the board use, plus ready only
+- [x] #2 Milestones show their titles; priorities and types follow the order and spelling of the board config
+- [x] #3 Filters combine with each other and with search, can be cleared at once, and are remembered for the same board only
+- [x] #4 Editing the board config or a milestone updates statuses, filters and titles without a ticket change
+- [x] #5 A remembered value that no longer exists does not hide tickets
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Filters cover only the statuses the panel shows. The last status stays hidden unless showDone is on, as before.
+Evidence: merged at 0d1c5c0; 137/137 tests on five runs; typecheck, plugin validate and check pass; independent Opus review PASS at a4421aa. Live in Orca on the plugin's own board (Filters section shown). Next: user acceptance; offer branch yamilmedina/board-filters (867b669) upstream on its own, only with the user's OK.
 <!-- SECTION:NOTES:END -->
