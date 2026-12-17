@@ -21,22 +21,8 @@ export function command(template: string, id: string, agent: string): string {
   })
 }
 
-// A malformed entry is refused, not skipped: skipping it could let a later entry send the ticket
-// to the wrong repository.
-export function projectMap(setting: string): { label: string; project: string }[] {
-  return setting.split(',').filter(entry => entry.trim()).map(entry => {
-    const [label, project, ...rest] = entry.split('=').map(part => part.trim())
-    if (!label || !project || rest.length) throw new Error(`labelProjects entry ${JSON.stringify(entry.trim())} must be label=project.`)
-    return { label: label.toLowerCase(), project }
-  })
-}
-// The first entry that names one of the ticket's labels wins, whatever order the ticket lists them in.
-export function projectOf(map: ReturnType<typeof projectMap>, labels: string[]): string | undefined {
-  const own = new Set(labels.map(label => label.trim().toLowerCase()))
-  return map.find(entry => own.has(entry.label))?.project
-}
-export function mappedProject(setting: string, id: string, labels: string[]): string {
-  const project = projectOf(projectMap(setting), labels)
-  if (!project) throw new Error(`${id} has no label that labelProjects maps to an Orca project. Nothing was created.`)
-  return project
+// Labels are free text, so match a project name ignoring case and outer spaces.
+export function hasLabel(labels: string[], name: string): boolean {
+  const wanted = name.trim().toLowerCase()
+  return labels.some(label => label.trim().toLowerCase() === wanted)
 }

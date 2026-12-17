@@ -54,7 +54,6 @@ You find these under the plugin in Orca's plugin settings.
 | Key | Default | Behavior |
 |---|---|---|
 | `boardPath` | `""` | Folder that contains `backlog/config.yml`, as an absolute path or starting with `~/`. Empty reads the focused workspace. See [Shared board](#shared-board). |
-| `labelProjects` | `""` | With `boardPath` set, maps ticket labels to Orca projects: `label=project, label=project`. Ignored while `boardPath` is empty. |
 | `backlogPath` | `""` | Absolute path to the `backlog` executable. Empty means auto-detect. |
 | `counterStatus` | `""` | The status to count, spelled exactly. Empty uses the second-to-last configured status, or the only one if there is just one. Archived tasks are not counted. |
 | `showDone` | `false` | Shows tasks in the last configured status. Archived tasks stay hidden. |
@@ -73,27 +72,25 @@ Work on Backlog.md task {id}. Read it with `backlog task view {id} --plain` and 
 Use this when one Backlog.md board, in its own folder, holds tickets for several code repositories. To set it up:
 
 1. Add the board folder and each code repository to Orca as projects. `orca repo list --json` prints their names as `displayName`.
-2. Label each ticket with its repository, for example `backlog task edit TASK-12 --add-label web`.
-3. In Settings → Plugins → Backlog.md, set the board folder and the label map:
+2. Label each ticket with the name of its Orca project, for example `backlog task edit TASK-12 --add-label web-app`.
+3. In Settings → Plugins → Backlog.md, set the board folder:
 
    ```text
-   boardPath      ~/notes
-   labelProjects  web=web-app, api=api-server
+   boardPath  ~/notes
    ```
 
 4. Open the panel from any workspace. It lists the shared board's tasks. Press **Start in worktree** on one and check the `Project:` line, then choose **Cancel** or **Confirm creation**.
-
-If a ticket carries two mapped labels, put the one that should win first. With the settings above, a ticket labelled both `web` and `api` goes to `web-app`.
 
 How it behaves:
 
 - The panel, search and counter show that board whichever workspace is focused. If the board has not loaded, focusing another workspace tries again.
 - **Project** filters the list to the tickets that **Start in worktree** would send to that project, or to the ones with no project. The panel remembers the choice. The counter still counts the whole board.
 - **Open task** switches to the Orca workspace whose folder is `boardPath` and opens the file there, so add that folder to Orca as a project.
-- **Start in worktree** and **Dispatch worker** use the project that `labelProjects` gives for the ticket, not the focused one. The first entry that matches one of the ticket's labels wins. Labels ignore case; project names must match Orca's exactly. The confirmation shows the project's name and path.
+- **Start in worktree** and **Dispatch worker** use the local Git project whose name equals one of the ticket's labels (case and outer spaces are ignored), not the focused one. The confirmation shows the project's name and path.
+- When the labels name several projects, or none, the ticket shows **Choose a project** with the candidates, or with every local Git project when none matches. Projects with the same name are listed with their path. Pick one and press **Continue** to get the usual confirmation. The choice is not remembered, and the worker accepts only a project it offered for that ticket.
 - A dispatched agent works in another repository, so its prompt also names the board folder, and `{path}` is absolute.
 
-The plugin creates nothing and explains why when no entry matches the ticket, an entry is not `label=project`, or the project is missing, on another host, a plain folder, or shares its name with another local project.
+Nothing is created, and the plugin says why, when Orca has no local Git project at all or its project list is incomplete.
 
 ## Actions
 
@@ -115,7 +112,7 @@ Task titles, paths and other task text never reach a command line. The watcher r
 - Accepted agent ids are a fixed list in `src/actions.ts`: `claude`, `codebuddy`, `codex`, `qoder`, `qoder-cn`, `qwen-code`, `gemini`, `antigravity`, `opencode`, `opencode2`, `pi`, `mimo-code`, `droid`, `grok`, `devin`, `omp`, `prime-agent`, `copilot`, `cursor`, `kimi`, `muse`, `zcode`, `dsh`, `jcode`, `kiro`, `hermes`. The agent must also be installed and available in Orca. Agents added to Orca later need a plugin update.
 - Only task lists with `schemaVersion: 1` are read. The status order comes from the CLI when it provides one. Otherwise a small parser reads `backlog/config.yml`; it understands one-line flow lists and indented lists, but not YAML anchors, aliases or block scalars.
 - Only one board is watched, the focused workspace's or the shared one; boards are not combined.
-- A shared board must be a folder on this computer, and its projects must be local Git projects. **Open task** needs `boardPath` to be the workspace folder itself, not a folder inside it. Labels and project names that contain `,` or `=` cannot be mapped.
+- A shared board must be a folder on this computer, and its projects must be local Git projects. **Open task** needs `boardPath` to be the workspace folder itself, not a folder inside it.
 - With a shared board, **Start in worktree** gives the agent no prompt, so it does not know where the board is. Use **Dispatch worker** for that.
 - The last configured status counts as done, whatever its name.
 

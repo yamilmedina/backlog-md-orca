@@ -2,16 +2,17 @@ import {
   atom, Badge, Button, Collapsible, EmptyState, Heading, Input, List, ListItem,
   Markdown, Select, plugin, read, Row, set, Stack, Text, type PanelContext
 } from 'orca'
-import { agents, DISPATCH_UNAVAILABLE, projectMap, projectOf } from './actions'
-import type { ActionPreview, BacklogTask, TaskSnapshot } from './protocol'
+import { agents, DISPATCH_UNAVAILABLE } from './actions'
+import type { ActionInput, ActionPreview, BacklogTask, ProjectChoice, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
 const search = atom('search', '', { persist: 'plugin' })
-const project = atom('project', 'all', { persist: 'plugin' })
+// Not remembered: the project to use depends on the ticket.
+const pick = atom('')
 const chosenAgent = atom('')
 // Drawn on the ticket it belongs to: above a long list it would be out of sight.
 type Feedback = { id: string } & (
-  { kind: 'confirm'; preview: ActionPreview } | { kind: 'error'; title: string; message: string } | { kind: 'created' })
+  { kind: 'confirm'; preview: ActionPreview } | { kind: 'choose'; choice: ProjectChoice; input: ActionInput } | { kind: 'error'; title: string; message: string } | { kind: 'created' })
 export const feedback = atom<Feedback | null>(null)
 // Separate, so opening a task to read it keeps a confirmation that is waiting.
 const openError = atom<{ id: string; message: string } | null>(null)
@@ -48,15 +49,17 @@ async function openTask(workspaceId: string, id: string): Promise<void> {
   catch (error) { set(openError, { id, message: String(error) }) }
 }
 
-async function prepareAction(workspaceId: string, id: string, agent: string, action: 'start' | 'dispatch') {
+async function prepareAction(input: ActionInput) {
+  const { id } = input
   const source = read(snapshot)
   set(busy, true)
   set(openError, null)
   set(feedback, null)
   try {
-    const preview = await plugin.request('tasks.prepare', { workspaceId, id, agent, action })
+    const preview = await plugin.request('tasks.prepare', input)
     if (read(snapshot) !== source) throw new Error('The tasks changed. Try again.')
-    set(feedback, { id, kind: 'confirm', preview })
+    if (preview.kind === 'choose') { set(pick, ''); set(feedback, { id, kind: 'choose', choice: preview, input: { ...input, projectId: undefined } }) }
+    else set(feedback, { id, kind: 'confirm', preview })
   }
   catch (error) { set(feedback, { id, kind: 'error', title: 'Could not prepare the action', message: String(error) }) }
   finally { set(busy, false) }
@@ -75,18 +78,19 @@ async function confirmAction(id: string, preview: ActionPreview) {
 function TaskFeedback({ value }: { value: Feedback }) {
   if (value.kind === 'created') return <Text>Action created. The plugin did not change task status.</Text>
   if (value.kind === 'error') return <EmptyState title={value.title} description={value.message} />
+  if (value.kind === 'choose') return <Stack gap="sm">
+    <Heading>Choose a project</Heading>
+    <Select label="Project to use" value={read(pick)} placeholder="Choose a project" disabled={read(busy)} onChange={choice => set(pick, choice)}
+      options={value.choice.projects.map(item => ({ value: item.id, label: `${item.name} · ${item.path}` }))} />
+    <Button disabled={!read(pick) || read(busy)} onPress={() => prepareAction({ ...value.input, projectId: read(pick) })}>Continue</Button>
+    <Button variant="ghost" onPress={() => set(feedback, null)}>Cancel</Button>
+  </Stack>
   return <Stack gap="sm">
     <Heading>Confirm task action</Heading>
     <Text>{value.preview.description}</Text>
     <Button disabled={read(busy)} onPress={() => confirmAction(value.id, value.preview)}>Confirm creation</Button>
     <Button variant="ghost" onPress={() => set(feedback, null)}>Cancel</Button>
   </Stack>
-}
-
-// A malformed map draws no filter; Start and Dispatch explain what is wrong with it.
-function boardProjects(settings: TaskSnapshot['settings']): ReturnType<typeof projectMap> {
-  if (!settings?.boardPath.trim()) return []
-  try { return projectMap(settings.labelProjects) } catch { return [] }
 }
 
 function matches(task: BacklogTask, query: string): boolean {
@@ -108,34 +112,19 @@ export default function Panel() {
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const result = read(feedback)
   const failedOpen = read(openError)
-  const map = boardProjects(value.settings)
-  const projects = map.length ? [
-    { value: 'all', label: 'All projects' },
-    ...[...new Set(map.map(entry => entry.project))].map(name => ({ value: `project:${name}`, label: name })),
-    { value: 'none', label: 'No project' }
-  ] : []
-  // A remembered project that left the map must not hide every ticket.
-  const chosen = projects.some(option => option.value === read(project)) ? read(project) : 'all'
-  const inProject = (task: BacklogTask) => {
-    if (chosen === 'all') return true
-    const name = projectOf(map, task.labels)
-    return chosen === (name ? `project:${name}` : 'none')
-  }
   const statuses = value.showDone === true ? value.statuses : value.statuses.slice(0, -1)
-  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && inProject(task) && matches(task, query))
+  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query))
   return <Stack gap="md">
     <Heading>Backlog.md</Heading>
     <Input key="search" label="Search tasks" type="search" placeholder="Search id, title or label"
       value={read(search)} onChange={text => set(search, text)} />
-    {projects.length ? <Select label="Project" value={chosen} options={projects}
-      disabled={read(busy)} onChange={value => set(project, value)} /> : null}
     <Select label="Agent" value={agent} options={availableAgents.map(value => ({ value, label: value }))}
       disabled={read(busy)} onChange={value => { set(chosenAgent, value); set(feedback, null) }} />
     {!availableAgents.length ? <Text>No accepted agents in the Agents setting.</Text> : null}
     {value.settings?.startCommand.trim() ? <Text muted>{DISPATCH_UNAVAILABLE}</Text> : null}
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
-    {!tasks.length ? <EmptyState title={query || chosen !== 'all' ? 'No matching tasks' : 'No tasks to show'}
-      description={query ? 'Try another id, title or label.' : chosen !== 'all' ? 'Choose another project.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
+    {!tasks.length ? <EmptyState title={query ? 'No matching tasks' : 'No tasks to show'}
+      description={query ? 'Try another id, title or label.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
     {statuses.map(status => {
       const items = tasks.filter(task => task.status === status)
       return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>
@@ -150,9 +139,9 @@ export default function Panel() {
             <Row gap="xs" wrap>
               <Button disabled={!value.workspaceId} onPress={() => openTask(value.workspaceId!, task.id)}>{`Open task · ${task.id}`}</Button>
               <Button disabled={!value.workspaceId || !agent || read(busy)}
-                onPress={() => prepareAction(value.workspaceId!, task.id, agent, 'start')}>{`Start in worktree · ${task.id}`}</Button>
+                onPress={() => prepareAction({ workspaceId: value.workspaceId!, id: task.id, agent, action: 'start' })}>{`Start in worktree · ${task.id}`}</Button>
               <Button disabled={!value.workspaceId || !agent || read(busy) || Boolean(value.settings?.startCommand.trim())}
-                onPress={() => prepareAction(value.workspaceId!, task.id, agent, 'dispatch')}>{`Dispatch worker · ${task.id}`}</Button>
+                onPress={() => prepareAction({ workspaceId: value.workspaceId!, id: task.id, agent, action: 'dispatch' })}>{`Dispatch worker · ${task.id}`}</Button>
             </Row>
             {failedOpen?.id === task.id ? <EmptyState title="Could not open task" description={failedOpen.message} /> : null}
             {result?.id === task.id ? <TaskFeedback value={result} /> : null}

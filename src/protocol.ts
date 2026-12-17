@@ -13,7 +13,6 @@ export type BacklogTask = {
 
 export type PluginSettings = {
   boardPath: string
-  labelProjects: string
   backlogPath: string
   counterStatus: string
   showDone: boolean
@@ -34,12 +33,14 @@ export type TaskSnapshot = {
   showDone?: boolean
 }
 
-export type ActionInput = { workspaceId: string; id: string; agent: string; action: 'start' | 'dispatch' }
-export type ActionPreview = { token: string; description: string }
+export type ActionInput = { workspaceId: string; id: string; agent: string; action: 'start' | 'dispatch'; projectId?: string }
+export type ActionPreview = { kind: 'preview'; token: string; description: string }
+/** A ticket on a shared board that does not name exactly one local Git project asks which to use. */
+export type ProjectChoice = { kind: 'choose'; projects: { id: string; name: string; path: string }[] }
 
 declare module 'orca' {
   interface PluginRequests {
-    'tasks.prepare': { input: ActionInput; output: ActionPreview }
+    'tasks.prepare': { input: ActionInput; output: ActionPreview | ProjectChoice }
     'tasks.confirm': { input: { token: string }; output: { created: true } }
     'tasks.get': { output: TaskSnapshot }
     'tasks.open': { input: { workspaceId: string; id: string }; output: { opened: true } }

@@ -100,7 +100,7 @@ for (const action of ['Start in worktree', 'Dispatch worker']) {
   test(`${action} previews first, cancels and creates only after confirmation`, async () => {
     const host = mockHost({ requests: {
       'tasks.get': ready,
-      'tasks.prepare': { token: 'reviewed', description: 'workspace.create\n{"name":"task-001","agent":"codex"}' },
+      'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create\n{"name":"task-001","agent":"codex"}' },
       'tasks.confirm': { created: true }
     } })
     const view = await mount(panel, { host })
@@ -121,14 +121,14 @@ for (const action of ['Start in worktree', 'Dispatch worker']) {
 }
 
 test('custom commands disable Dispatch and explain why', async () => {
-  const view = await draw({ ...ready, settings: { boardPath: '', labelProjects: '', backlogPath: '', counterStatus: '', showDone: false, startCommand: 'make task ID={id}', dispatchPrompt: '', agents: 'codex,unknown,$(bad)' } })
+  const view = await draw({ ...ready, settings: { boardPath: '', backlogPath: '', counterStatus: '', showDone: false, startCommand: 'make task ID={id}', dispatchPrompt: '', agents: 'codex,unknown,$(bad)' } })
   assert.ok(view.find({ type: 'Text', text: /Dispatch needs an empty Start command/ }))
   assert.equal(view.find({ type: 'Button', text: 'Dispatch worker · TASK-001' })?.disabled, true)
   await clean(view)
 })
 
 test('snapshot updates remove pending confirmation', async () => {
-  const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': ready, 'tasks.prepare': { token: 'stale', description: 'workspace.create' } } }) })
+  const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': ready, 'tasks.prepare': { kind: 'preview', token: 'stale', description: 'workspace.create' } } }) })
   await view.press({ text: 'Start in worktree · TASK-001' })
   await view.post('tasks.changed', { ...ready, workspaceId: 'different' })
   assert.equal(view.find({ text: 'Confirm creation' }), null)
@@ -141,7 +141,7 @@ test('feedback appears on the ticket whose button was pressed', async () => {
     'tasks.get': ready,
     'tasks.prepare': () => {
       if (refuse) throw hostError('action_failed', 'No label is mapped.')
-      return { token: 'reviewed', description: 'workspace.create' }
+      return { kind: 'preview', token: 'reviewed', description: 'workspace.create' }
     },
     'tasks.confirm': { created: true }
   } }) })
@@ -159,51 +159,45 @@ test('feedback appears on the ticket whose button was pressed', async () => {
   await clean(view)
 })
 
-const shared: TaskSnapshot = { ...ready, settings: {
-  boardPath: '~/notes', labelProjects: 'ios=ios-app, web=web-app, site=web-app', backlogPath: '', counterStatus: '',
-  showDone: false, startCommand: '', dispatchPrompt: '', agents: 'codex'
-}, tasks: [
-  { id: 'TASK-1', title: 'Web', status: 'Queued', labels: ['Web'] },
-  { id: 'TASK-2', title: 'Both', status: 'Queued', labels: ['web', 'ios'] },
-  { id: 'TASK-3', title: 'Other', status: 'Queued', labels: ['docs'] },
-  { id: 'TASK-4', title: 'Site', status: 'In Review', labels: ['site'] }
-] }
+const sharedSettings = { boardPath: '~/notes', backlogPath: '', counterStatus: '', showDone: false, startCommand: '', dispatchPrompt: '', agents: 'codex' }
+const choose = { kind: 'choose' as const, projects: [
+  { id: 'p-1', name: 'web-app', path: '/code/web-app' }, { id: 'p-2', name: 'web-app', path: '/other/web-app' }, { id: 'p-3', name: 'api-server', path: '/code/api-server' }] }
 
-test('a shared board filters by the project Start would use and remembers the choice', async () => {
-  const view = await draw(shared)
-  const ids = () => view.findAll({ type: 'ListItem' }).map(item => item.label!.split(' ')[0])
-  assert.deepEqual(ids(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'])
-  await view.select({ label: 'Project' }, 'project:web-app')
-  assert.deepEqual(ids(), ['TASK-1', 'TASK-4'])
-  await view.select({ label: 'Project' }, 'project:ios-app')
-  assert.deepEqual(ids(), ['TASK-2'])
-  await view.type({ label: 'Search tasks' }, 'site', { replace: true })
-  assert.ok(view.find({ type: 'EmptyState', label: 'No matching tasks' }))
-  await view.press({ text: 'Clear search' })
-  await view.select({ label: 'Project' }, 'none')
-  assert.deepEqual(ids(), ['TASK-3'])
-  assert.equal(view.persisted.plugin.project, 'none')
-  await view.select({ label: 'Project' }, 'all')
-  assert.equal(ids().length, 4)
-  await clean(view)
-})
-
-test('the project filter is absent without a usable map and ignores a project that is gone', async () => {
-  for (const settings of [{ ...shared.settings!, boardPath: '' }, { ...shared.settings!, labelProjects: '' }, { ...shared.settings!, labelProjects: 'web' }]) {
-    const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': { ...shared, settings } } }), persisted: { plugin: { project: 'project:web-app' } } })
-    assert.equal(view.find({ type: 'Select', label: 'Project' }), null)
-    assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
-    await clean(view)
-  }
-  const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': shared } }), persisted: { plugin: { project: 'project:gone' } } })
-  assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
+test('a ticket that needs a project asks on its own row, continues with the choice and can be cancelled', async () => {
+  const host = mockHost({ requests: {
+    'tasks.get': { ...ready, workspaceId: '~/notes', settings: sharedSettings },
+    'tasks.prepare': (input: { projectId?: string }) => input.projectId ? { kind: 'preview' as const, token: 'reviewed', description: 'Project: "web-app"\nworkspace.create' } : choose,
+    'tasks.confirm': { created: true }
+  } })
+  const view = await mount(panel, { host })
+  const row = (id: string) => view.find({ type: 'ListItem', label: new RegExp(id) })!.text
+  const prepares = () => host.callsOf('plugin.request').filter(call => (call as { name: string }).name === 'tasks.prepare') as { input: Record<string, unknown> }[]
+  await view.press({ text: 'Start in worktree · TASK-002' })
+  assert.match(row('TASK-002'), /Choose a project/)
+  assert.equal(/Choose a project/.test(row('TASK-001')), false)
+  assert.ok(!view.valueOf({ type: 'Select', label: 'Project to use' }))
+  assert.deepEqual((view.find({ type: 'Select', label: 'Project to use' })!.props.options as { label: string }[]).map(option => option.label), ['web-app · /code/web-app', 'web-app · /other/web-app', 'api-server · /code/api-server'])
+  assert.equal(view.find({ type: 'Button', text: 'Continue' })?.disabled, true)
+  await view.press({ text: 'Cancel' })
+  assert.equal(view.find({ type: 'Select', label: 'Project to use' }), null)
+  // The choice is not remembered: asking again starts with nothing selected.
+  await view.press({ text: 'Dispatch worker · TASK-002' })
+  assert.ok(!view.valueOf({ type: 'Select', label: 'Project to use' }))
+  await view.select({ label: 'Project to use' }, 'p-2')
+  await view.press({ text: 'Continue' })
+  assert.deepEqual(prepares().at(-1)!.input, { workspaceId: '~/notes', id: 'TASK-002', agent: 'codex', action: 'dispatch', projectId: 'p-2' })
+  assert.match(row('TASK-002'), /Confirm task action/)
+  await view.press({ text: 'Confirm creation' })
+  assert.match(row('TASK-002'), /Action created/)
+  await view.press({ text: 'Start in worktree · TASK-002' })
+  assert.ok(!view.valueOf({ type: 'Select', label: 'Project to use' }))
   await clean(view)
 })
 
 test('opening a task keeps a pending confirmation, whether or not it opens', async () => {
   let fail = false
   const view = await mount(panel, { host: mockHost({ requests: {
-    'tasks.get': ready, 'tasks.prepare': { token: 'reviewed', description: 'workspace.create' },
+    'tasks.get': ready, 'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create' },
     'tasks.open': () => { if (fail) throw hostError('action_failed', 'Task file is missing.'); return { opened: true } }
   } }) })
   const row = (id: string) => view.find({ type: 'ListItem', label: new RegExp(id) })!.text
@@ -219,7 +213,7 @@ test('opening a task keeps a pending confirmation, whether or not it opens', asy
 
 test('a created message stays through board updates but not on another board with the same id', async () => {
   const view = await mount(panel, { host: mockHost({ requests: {
-    'tasks.get': ready, 'tasks.prepare': { token: 'reviewed', description: 'workspace.create' }, 'tasks.confirm': { created: true }
+    'tasks.get': ready, 'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create' }, 'tasks.confirm': { created: true }
   } }) })
   await view.press({ text: 'Start in worktree · TASK-001' })
   await view.press({ text: 'Confirm creation' })

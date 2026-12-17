@@ -40,13 +40,6 @@
         "description": "Folder that contains backlog/config.yml, as an absolute path or ~/... Empty reads the focused workspace."
       },
       {
-        "key": "labelProjects",
-        "title": "Label to project map",
-        "type": "string",
-        "default": "",
-        "description": "With a shared board: label=project, label=project. The first entry that matches a ticket label picks the Orca project."
-      },
-      {
         "key": "backlogPath",
         "title": "Backlog CLI path",
         "type": "string",
