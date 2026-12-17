@@ -121,7 +121,7 @@ for (const action of ['Start in worktree', 'Dispatch worker']) {
 }
 
 test('custom commands disable Dispatch and explain why', async () => {
-  const view = await draw({ ...ready, settings: { backlogPath: '', counterStatus: '', showDone: false, startCommand: 'make task ID={id}', dispatchPrompt: '', agents: 'codex,unknown,$(bad)' } })
+  const view = await draw({ ...ready, settings: { boardPath: '', labelProjects: '', backlogPath: '', counterStatus: '', showDone: false, startCommand: 'make task ID={id}', dispatchPrompt: '', agents: 'codex,unknown,$(bad)' } })
   assert.ok(view.find({ type: 'Text', text: /Dispatch needs an empty Start command/ }))
   assert.equal(view.find({ type: 'Button', text: 'Dispatch worker · TASK-001' })?.disabled, true)
   await clean(view)

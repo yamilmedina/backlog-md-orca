@@ -12,6 +12,8 @@ export type BacklogTask = {
 }
 
 export type PluginSettings = {
+  boardPath: string
+  labelProjects: string
   backlogPath: string
   counterStatus: string
   showDone: boolean
@@ -22,6 +24,7 @@ export type PluginSettings = {
 
 export type TaskSnapshot = {
   state: 'loading' | 'ready' | 'no-workspace' | 'no-backlog' | 'cli-missing' | 'cli-error' | 'schema-error'
+  /** The focused workspace, or the boardPath setting when a shared board is read. Requests echo it. */
   workspaceId: string | null
   tasks: BacklogTask[]
   statuses: string[]

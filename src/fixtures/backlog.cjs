@@ -18,10 +18,18 @@ if (mode === 'actions') { task.title = 'Untrusted ; & | `cmd`\n{agent} {id} $(to
 const response = { schemaVersion: mode === 'schema' ? 2 : 1, kind: 'task-list', tasks: [task] }
 if (mode === 'counter') response.tasks = [1, 2, 3].map(n => ({ ...task, id: `TASK-00${n}`, status: 'In Review' }))
 if (mode === 'statuses') response.statuses = ['Custom', 'Finished']
-const first = JSON.stringify(response, null, 2)
+const first = mode === 'shared' ? '' : JSON.stringify(response, null, 2)
 process.stdout.write(first.slice(0, 35))
 setTimeout(() => {
   process.stdout.write(first.slice(35))
-  if (mode !== 'schema') process.stdout.write(JSON.stringify({ ...response, tasks: mode === 'counter' ? response.tasks.slice(0, 1) : [{ ...task, status: 'Done' }] }, null, 2))
+  if (mode !== 'schema' && mode !== 'shared') process.stdout.write(JSON.stringify({ ...response, tasks: mode === 'counter' ? response.tasks.slice(0, 1) : [{ ...task, status: 'Done' }] }, null, 2))
 }, 20)
 setInterval(() => {}, 1000)
+// Shared-board tests edit labels.json and title; emit a new list whenever either changes, as the real CLI does.
+let last = ''
+if (mode === 'shared') setInterval(() => {
+  const labels = JSON.parse(fs.readFileSync('labels.json', 'utf8') || '[]')
+  const title = fs.existsSync('title') ? fs.readFileSync('title', 'utf8') : 'Example'
+  const next = JSON.stringify({ ...response, tasks: [{ ...task, title, labels }] })
+  if (next !== last) process.stdout.write(last = next)
+}, 10)

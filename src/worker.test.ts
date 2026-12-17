@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as main from './worker'
 import type { Discovery } from './worker'
@@ -199,6 +199,7 @@ test('reads all design settings, uses manifest defaults and reloads after change
     assert.deepEqual((await worker.request('tasks.get')).settings, main.DEFAULT_SETTINGS)
     const pid = await readFile(join(path, 'watch.pid'), 'utf8')
     const configured = {
+      boardPath: '', labelProjects: 'ignored=without a board',
       backlogPath: fixture, counterStatus: 'Done', showDone: true,
       startCommand: 'untrusted $(never-run)', dispatchPrompt: 'Custom prompt\n{id}', agents: 'codex'
     }
@@ -500,5 +501,234 @@ test('custom Start refuses an unavailable main workspace rather than guessing', 
     env.host.respond('project.list', { projects: [], truncated: false })
     await assert.rejects(env.worker.request('tasks.prepare', actionInput), /main workspace is missing or ambiguous/)
     assert.equal(env.host.callsOf('terminal.create').length, 0)
+  } finally { await env.close() }
+})
+
+// A code workspace without a board is focused; the board and two code projects are separate folders.
+async function sharedWorker(settings: Record<string, string> = {}, labels = ['second', 'First'], boardMode = 'shared') {
+  const board = await workspace(boardMode)
+  const code = await mkdtemp(join(tmpdir(), 'backlog-code-'))
+  await mkdir(join(board, 'backlog/tasks'))
+  await writeFile(join(board, 'backlog/tasks/task-007 - Example.md'), '# Data')
+  await writeFile(join(board, 'labels.json'), JSON.stringify(labels))
+  const project = (id: string, name: string, extra = {}) => ({ id, name, kind: 'git', hostId: 'local', path: `/code/${name}`, hidden: false, ...extra })
+  const workspaces = [
+    { ...row('code', code), kind: 'worktree', projectId: 'p-second' },
+    { ...row('remote-board', board), hostId: 'ssh:box' },
+    { ...row('board', board), kind: 'worktree', projectId: 'p-board', hostId: null },
+    { ...row('main-first', '/code/first-repo'), kind: 'worktree', projectId: 'p-first' },
+    { ...row('main-second', '/code/second-repo'), kind: 'worktree', projectId: 'p-second' }
+  ]
+  const projects = [project('p-first', 'first-repo'), project('p-second', 'second-repo'), project('p-board', 'board-repo')]
+  const host = mockHost({
+    settings: { boardPath: board, labelProjects: 'first=first-repo, second=second-repo', agents: 'codex', ...settings },
+    results: {
+      'workspace.readContext': context('code'),
+      'workspace.list': { workspaces, truncated: false },
+      'project.list': { projects, truncated: false },
+      'editor.open': { opened: true }, 'workspace.create': { workspaceId: 'new' }, 'terminal.create': { terminalId: 'new' }
+    }
+  })
+  let api!: OrcaWorkerApi
+  const worker = await mountWorker({ ...main, default: orca => { api = orca; return main.default(orca, { ...fakeIo(), home: tmpdir() }) } }, { host })
+  const get = () => worker.request('tasks.get')
+  const ready = () => until(async () => (await get()).state === 'ready')
+  const created = () => [...host.callsOf('workspace.create'), ...host.callsOf('terminal.create')]
+  return { board, code, host, worker, api, get, ready, created, project, projects, workspaces, input: { ...actionInput, workspaceId: board },
+    async close() {
+      await worker.deactivate()
+      for (const path of [board, code]) await rm(path, { recursive: true, force: true })
+    } }
+}
+
+test('a shared board is read from any focused workspace and survives focus changes', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const pid = await readFile(join(env.board, 'watch.pid'), 'utf8')
+    for (const focus of ['main-first', null, 'code']) {
+      env.host.respond('workspace.readContext', focus ? context(focus) : null)
+      await env.worker.emit('workspace.changed', { context: focus ? context(focus) : null })
+      assert.equal((await env.get()).state, 'ready')
+      assert.equal((await env.get()).tasks[0].id, 'TASK-007')
+      assert.equal((env.host.callsOf('statusBar.update').at(-1) as { visible: boolean }).visible, true)
+    }
+    assert.equal(await readFile(join(env.board, 'watch.pid'), 'utf8'), pid)
+    assert.equal(await exists(join(env.board, 'watch.stopped')), false)
+    assert.deepEqual(env.worker.refusals, [])
+  } finally { await env.close() }
+})
+
+test('a failed shared board retries when focus moves, but not on events of the same workspace', async () => {
+  const env = await sharedWorker({}, [], 'error')
+  try {
+    await until(async () => (await env.get()).state === 'cli-error')
+    await env.worker.emit('workspace.changed', { context: context('code') })
+    await until(async () => (await env.get()).state === 'cli-error')
+    await writeFile(join(env.board, 'mode'), 'shared')
+    await env.worker.emit('workspace.changed', { context: context('code') })
+    assert.equal((await env.get()).state, 'cli-error')
+    await env.worker.emit('workspace.changed', { context: context('main-first') })
+    await env.ready()
+  } finally { await env.close() }
+})
+
+test('changing boardPath switches between the shared board and the focused workspace', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    await env.api.settings.set('boardPath', '')
+    await until(async () => (await env.get()).state === 'no-backlog')
+    assert.equal((await env.get()).workspaceId, 'code')
+    assert.ok(await exists(join(env.board, 'watch.stopped')))
+    await env.api.settings.set('boardPath', env.board)
+    await env.ready()
+    await assert.rejects(env.worker.request('tasks.open', { workspaceId: 'code', id: 'TASK-007' }), /no longer/)
+    await assert.rejects(env.worker.request('tasks.prepare', { ...env.input, workspaceId: 'code' }), /no longer/)
+    assert.deepEqual(env.created(), [])
+  } finally { await env.close() }
+})
+
+test('boardPath expands a leading ~/ and reports paths that are not a board', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    await env.api.settings.set('boardPath', ` ~/${relative(tmpdir(), env.board)}/ `)
+    await until(async () => (await env.get()).settings?.boardPath.includes('~') === true)
+    await env.ready()
+    const { workspaceId } = await env.get()
+    await env.worker.request('tasks.open', { workspaceId: workspaceId!, id: 'TASK-007' })
+    for (const [path, message] of [['relative/board', /absolute path/], [env.code, /no backlog\/config\.yml/]] as const) {
+      await env.api.settings.set('boardPath', path)
+      await until(async () => (await env.get()).state === 'no-backlog')
+      assert.match((await env.get()).message, message)
+      assert.deepEqual((await env.get()).tasks, [])
+      await env.api.settings.set('boardPath', env.board)
+      await env.ready()
+    }
+  } finally { await env.close() }
+})
+
+test('opens a shared task in the local workspace of the board', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const input = { workspaceId: env.board, id: 'TASK-007' }
+    await env.worker.request('tasks.open', input)
+    const opened = [{ workspaceId: 'board', path: 'backlog/tasks/task-007 - Example.md' }]
+    assert.deepEqual(env.host.callsOf('editor.open'), opened)
+    env.host.respond('workspace.list', { workspaces: env.workspaces.filter(item => item.id !== 'board'), truncated: false })
+    await assert.rejects(env.worker.request('tasks.open', input), /not a workspace in Orca/)
+    env.host.respond('workspace.list', { workspaces: env.workspaces, truncated: false })
+    const file = join(env.board, 'backlog/tasks/task-007 - Example.md')
+    await rm(file)
+    await writeFile(join(env.code, 'secret.md'), '# Outside')
+    await symlink(join(env.code, 'secret.md'), file)
+    await assert.rejects(env.worker.request('tasks.open', input), /inside the workspace/)
+    assert.deepEqual(env.host.callsOf('editor.open'), opened)
+  } finally { await env.close() }
+})
+
+test('the first labelProjects entry that matches decides the project, whatever the label order or focus', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const preview = await env.worker.request('tasks.prepare', env.input)
+    assert.match(preview.description, /first-repo/)
+    assert.match(preview.description, /\/code\/first-repo/)
+    // Focus does not choose the target, so moving it leaves the reviewed action valid.
+    env.host.respond('workspace.readContext', context('main-second'))
+    await env.worker.emit('workspace.changed', { context: context('main-second') })
+    await env.worker.request('tasks.confirm', { token: preview.token })
+    assert.deepEqual(env.created(), [{ projectId: 'p-first', hostId: 'local', name: 'task-007', agent: 'codex' }])
+    await env.api.settings.set('labelProjects', 'second=second-repo,first=first-repo')
+    await until(async () => (await env.get()).settings?.labelProjects.startsWith('second') === true)
+    const next = await env.worker.request('tasks.prepare', env.input)
+    await env.worker.request('tasks.confirm', { token: next.token })
+    assert.equal((env.created()[1] as { projectId: string }).projectId, 'p-second')
+  } finally { await env.close() }
+})
+
+for (const [name, labelProjects, labels, message] of [
+  ['an unmapped label', 'other=first-repo', ['second'], /TASK-007 .*labelProjects/],
+  ['no labels', 'first=first-repo', [], /TASK-007 .*labelProjects/],
+  ['an empty mapping', '', ['first'], /TASK-007 .*labelProjects/],
+  ['a malformed entry before a valid one', 'first, second=second-repo', ['second'], /label=project/],
+  ['an entry without a project', 'second=', ['second'], /label=project/],
+  ['an unknown project', 'first=nowhere', ['first'], /"nowhere"/]
+] as const) {
+  test(`a shared ticket with ${name} is refused and creates nothing`, async () => {
+    const env = await sharedWorker({ labelProjects }, [...labels])
+    try {
+      await env.ready()
+      for (const action of ['start', 'dispatch'] as const) await assert.rejects(env.worker.request('tasks.prepare', { ...env.input, action }), message)
+      assert.deepEqual(env.created(), [])
+    } finally { await env.close() }
+  })
+}
+
+test('remote, duplicated, folder and incomplete project listings are refused', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const [first, second] = env.projects
+    for (const [projects, truncated, message] of [
+      [[{ ...first, hostId: 'ssh:box' }, second], false, /No local Orca project/],
+      [[first, { ...first, id: 'copy' }], false, /More than one/],
+      [[{ ...first, kind: 'folder' }], false, /not a Git project/],
+      [[first], true, /incomplete/]
+    ] as const) {
+      env.host.respond('project.list', { projects: [...projects], truncated })
+      await assert.rejects(env.worker.request('tasks.prepare', env.input), message)
+    }
+    // A remote project with the same name does not hide the local one.
+    env.host.respond('project.list', { projects: [{ ...first, id: 'far', hostId: 'ssh:box' }, first], truncated: false })
+    assert.match((await env.worker.request('tasks.prepare', env.input)).description, /p-first/)
+    assert.deepEqual(env.created(), [])
+  } finally { await env.close() }
+})
+
+test('a confirmation is refused when its project or ticket labels change', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const [first, second] = env.projects
+    const preview = await env.worker.request('tasks.prepare', env.input)
+    env.host.respond('project.list', { projects: [{ ...first, name: 'second-repo' }, { ...second, name: 'first-repo' }], truncated: false })
+    await assert.rejects(env.worker.request('tasks.confirm', { token: preview.token }), /Action changed/)
+    env.host.respond('project.list', { projects: env.projects, truncated: false })
+    const next = await env.worker.request('tasks.prepare', env.input)
+    await writeFile(join(env.board, 'labels.json'), '["second"]')
+    await until(async () => (await env.get()).tasks[0].labels.length === 1)
+    await assert.rejects(env.worker.request('tasks.confirm', { token: next.token }), /Action changed/)
+    assert.deepEqual(env.created(), [])
+  } finally { await env.close() }
+})
+
+test('a shared Dispatch tells the agent where the board is and keeps ticket text as data', async () => {
+  const label = 'first=board-repo, second'
+  const env = await sharedWorker({ dispatchPrompt: 'Work on {id} at {path}' }, [label, 'first'])
+  try {
+    await writeFile(join(env.board, 'title'), 'Bad" {path} $(touch x) first=board-repo')
+    await until(async () => (await env.get()).tasks[0]?.title.startsWith('Bad') === true)
+    const preview = await env.worker.request('tasks.prepare', { ...env.input, action: 'dispatch' })
+    await env.worker.request('tasks.confirm', { token: preview.token })
+    const { prompt, ...rest } = env.created()[0] as { prompt: string }
+    assert.deepEqual(rest, { projectId: 'p-first', hostId: 'local', name: 'task-007', agent: 'codex' })
+    assert.ok(prompt.includes(`The task is on the Backlog.md board in ${JSON.stringify(env.board)}`))
+    const path = join(env.board, 'backlog/tasks/task-007 - Example.md')
+    assert.ok(prompt.includes(`Work on "TASK-007" at ${JSON.stringify(path)}`))
+    assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)!), { id: 'TASK-007', title: 'Bad" {path} $(touch x) first=board-repo', path })
+  } finally { await env.close() }
+})
+
+test('a shared custom Start runs in the main workspace of the mapped project', async () => {
+  const env = await sharedWorker({ startCommand: 'make task ID={id}' })
+  try {
+    await env.ready()
+    const preview = await env.worker.request('tasks.prepare', env.input)
+    assert.match(preview.description, /first-repo/)
+    await env.worker.request('tasks.confirm', { token: preview.token })
+    assert.deepEqual(env.created(), [{ workspaceId: 'main-first', title: 'TASK-007', command: 'make task ID=TASK-007' }])
   } finally { await env.close() }
 })
