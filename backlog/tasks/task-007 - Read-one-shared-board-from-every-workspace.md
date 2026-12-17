@@ -5,7 +5,7 @@ status: In Review
 assignee:
   - '@yamilmedina'
 created_date: '2026-12-17T16:39:35Z'
-updated_date: '2026-12-17T17:23:00Z'
+updated_date: '2026-12-17T17:29:12Z'
 labels:
   - worker
   - actions
@@ -34,7 +34,7 @@ Some people keep one Backlog.md board in its own folder with tickets for several
 - [ ] #6 With boardPath empty, behavior is unchanged and the existing tests pass with no changed assertions
 - [x] #7 Capabilities are unchanged and the README covers the new settings and limitations
 - [x] #8 With a shared board, Open task also shows the board workspace, so the opened file is visible
-- [ ] #9 A confirmation, refusal or result appears on the ticket whose button was pressed, not only at the top of a long list
+- [x] #9 A confirmation, refusal or result appears on the ticket whose button was pressed, not only at the top of a long list
 - [x] #10 With labelProjects set, the panel filters tickets by project, including tickets without one, and remembers the choice
 <!-- AC:END -->
 
@@ -76,6 +76,19 @@ Live use found: Open left the file in a hidden workspace, and confirmations were
 
 Fixed all three and checked Open and the Project filter control in Orca. Independent review PASS; its low findings on lost confirmations, repeated ids and filtering mid-action are fixed with tests (74/74), not reviewed again. Next: confirm criterion 9 by pressing Start in Orca, and decide criterion 6.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @yamilmedina
+created: 2026-12-17T17:29:12Z
+
+---
+
+The user tried the fixes in Orca and confirmed they work.
+
+---
+<!-- COMMENTS:END -->
 
 ## Final Summary
 
