@@ -81,28 +81,77 @@ test('filters work with search in every visible status', async () => {
   await view.unmount()
 })
 
+const entry = (workspaceId: unknown, saved: Record<string, unknown>) => ({ workspaceId, filters: saved })
+
 test('filters are remembered per board and values that vanished count as all', async () => {
-  const view = await draw(board, { filters: { workspaceId: 'web-app', filters: { label: 'v:api-server', priority: 'v:gone', ready: true } } })
+  const view = await draw(board, { filters: [entry('web-app', { label: 'v:api-server', priority: 'v:gone', ready: true })] })
   assert.deepEqual(items(view), ['TASK-3'])
   assert.match(filters(view).text, /2 active filters/)
   await view.toggle({ type: 'Collapsible', label: 'Filters' })
   assert.equal(view.find({ type: 'Select', label: 'Priority' })!.props.value, 'all')
   await view.select({ type: 'Select', label: 'Type' }, 'v:bug')
-  assert.deepEqual(view.persisted.plugin.filters, { workspaceId: 'web-app', filters: { milestone: 'all', priority: 'all', type: 'v:bug', label: 'v:api-server', assignee: 'all', ready: true } })
+  assert.deepEqual(view.persisted.plugin.filters, [entry('web-app', { milestone: 'all', priority: 'all', type: 'v:bug', label: 'v:api-server', assignee: 'all', ready: true })])
   await view.unmount()
-  const other = await draw({ ...board, workspaceId: 'api-server' }, { filters: { workspaceId: 'web-app', filters: { label: 'v:api-server' } } })
+  const other = await draw({ ...board, workspaceId: 'api-server' }, { filters: [entry('web-app', { label: 'v:api-server' })] })
   assert.match(filters(other).text, /No active filters/)
   assert.equal(items(other).length, 3)
   await other.unmount()
 })
 
+test('every board keeps its own filters, so switching back finds them again', async () => {
+  const view = await draw()
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  await view.select({ type: 'Select', label: 'Label' }, 'v:api-server')
+  await view.post('tasks.changed', { ...board, workspaceId: 'api-server' })
+  assert.match(filters(view).text, /No active filters/)
+  await view.select({ type: 'Select', label: 'Label' }, 'v:web-app')
+  await view.post('tasks.changed', board)
+  assert.equal(view.find({ type: 'Select', label: 'Label' })!.props.value, 'v:api-server')
+  await view.post('tasks.changed', { ...board, workspaceId: 'api-server' })
+  assert.equal(view.find({ type: 'Select', label: 'Label' })!.props.value, 'v:web-app')
+  assert.deepEqual((view.persisted.plugin.filters as { workspaceId: string }[]).map(item => item.workspaceId), ['api-server', 'web-app'])
+  await view.unmount()
+})
+
+test('only the 20 most recently changed boards are kept', async () => {
+  const stored = Array.from({ length: 20 }, (_, index) => entry(`board-${index}`, { label: 'v:api-server' }))
+  const view = await draw({ ...board, workspaceId: 'board-new' }, { filters: stored })
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  await view.select({ type: 'Select', label: 'Label' }, 'v:web-app')
+  const ids = (view.persisted.plugin.filters as { workspaceId: string }[]).map(item => item.workspaceId)
+  assert.equal(ids.length, 20)
+  assert.equal(ids[0], 'board-new')
+  assert.equal(ids.includes('board-19'), false)
+  assert.equal(ids.includes('board-0'), true)
+  await view.select({ type: 'Select', label: 'Label' }, 'v:api-server')
+  assert.equal((view.persisted.plugin.filters as unknown[]).length, 20)
+  await view.unmount()
+})
+
+test('a board id such as __proto__ is an ordinary board', async () => {
+  const view = await draw({ ...board, workspaceId: '__proto__' })
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  await view.select({ type: 'Select', label: 'Label' }, 'v:api-server')
+  assert.deepEqual(items(view), ['TASK-2', 'TASK-3'])
+  assert.equal(({} as Record<string, unknown>).label, undefined)
+  await view.post('tasks.changed', { ...board, workspaceId: 'web-app' })
+  assert.match(filters(view).text, /No active filters/)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('malformed stored filters are ignored', async () => {
-  for (const stored of [null, 'x', { workspaceId: 'web-app', filters: 'x' }, { workspaceId: 'web-app', filters: { label: 7, ready: 'yes' } }]) {
+  const bad = [null, 'x', { workspaceId: 'web-app', filters: { label: 'v:api-server' } }, [null, 'x', 7, [], entry('web-app', 'x' as never), entry(7, { label: 'v:api-server' }),
+    entry('web-app', { label: 7, ready: 'yes' }), { filters: { label: 'v:api-server' } }]]
+  for (const stored of bad) {
     const view = await draw(board, { filters: stored })
     assert.match(filters(view).text, /No active filters/)
     assert.deepEqual(view.errors, [])
     await view.unmount()
   }
+  const mixed = await draw(board, { filters: [null, entry('web-app', { label: 'v:api-server' })] })
+  assert.match(filters(mixed).text, /1 active filter/)
+  await mixed.unmount()
 })
 
 test('values used only by tickets in the hidden last status are not offered until showDone is on', async () => {
@@ -123,7 +172,7 @@ test('with nothing matching, the empty state follows the search or filter, else 
   await view.type({ label: 'Search tasks' }, 'nothing', { replace: true })
   assert.ok(view.find({ type: 'EmptyState', label: 'No matching tasks' }))
   await view.unmount()
-  const filtered = await draw(board, { filters: { workspaceId: 'web-app', filters: { label: 'v:web-app', type: 'v:bug' } } })
+  const filtered = await draw(board, { filters: [entry('web-app', { label: 'v:web-app', type: 'v:bug' })] })
   assert.ok(filtered.find({ type: 'EmptyState', label: 'No matching tasks' }))
   await filtered.unmount()
 })

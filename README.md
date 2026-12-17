@@ -68,11 +68,11 @@ Work on Backlog.md task {id}. Read it with `backlog task view {id} --plain` and 
 
 ## Filters
 
-A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one non-archived task uses: milestone, priority, type, label and assignee. Filters cover the tasks the panel shows: not archived, and in a visible status, so the last status counts only with `showDone`. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them.
+A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one task the panel shows uses (not archived, in a visible status, so the last status counts only with `showDone`): milestone, priority, type, label and assignee. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them.
 
 - Milestones show their title, read from `backlog/milestones/*.md` (`id` and `title` in the front matter). Without a readable file the panel shows the id.
 - Priorities and types are listed in the order and spelling of `priorities` and `types` in `backlog/config.yml` (defaults: High, Medium, Low, and bug, feature, enhancement, task, chore, docs, spike). Values not in the config come last, and case is ignored when comparing.
-- The choices are remembered with the workspace they were set in. In another workspace they start at "all", because milestone ids repeat across boards. A remembered value that no longer exists counts as "all".
+- The choices are remembered separately for each workspace, for the 20 most recently changed ones, because milestone ids repeat across boards. A workspace without remembered choices starts at "all", and so does a remembered value that no longer exists.
 - The CLI does not report edits to `config.yml` or to a milestone, so the worker watches `backlog/` and `backlog/milestones/` itself and refreshes the lists a moment after a change. If the config cannot be read, the plugin keeps the last good lists, but the Backlog.md CLI itself stops on a malformed config, so the panel shows its error until the file is fixed and the workspace is focused again.
 
 ## Actions

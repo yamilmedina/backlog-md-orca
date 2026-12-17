@@ -105,3 +105,26 @@ test('a failed CLI watcher also stops the board watcher', async () => {
     await rm(path, { recursive: true, force: true })
   }
 })
+
+test('a CLI that cannot be started closes the board watcher', async () => {
+  const path = await mkdtemp(join(tmpdir(), 'backlog-worker-board-'))
+  await mkdir(join(path, 'backlog'), { recursive: true })
+  await writeFile(join(path, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\n')
+  const host = mockHost({ results: {
+    'workspace.readContext': { workspaceId: 'one', branch: 'main', displayName: 'one', terminals: [] },
+    'workspace.list': { workspaces: [{ id: 'one', path, kind: 'folder', name: 'one', branch: 'main', hostId: 'local' }], truncated: false }
+  } })
+  // A NUL byte makes execFile throw synchronously, like an executable the system cannot run.
+  const broken = '/bin/broken\0backlog'
+  const worker = await mountWorker({ ...main, default: orca => main.default(orca, { ...io, executable: async file => file === broken, lookup: async () => broken }) }, { host })
+  try {
+    await until(() => lastSnapshot(worker).state === 'cli-error')
+    const count = worker.posts.length
+    await writeFile(join(path, 'backlog/config.yml'), 'statuses: [A, B]\npriorities: [Urgent]\n')
+    await delay(500)
+    assert.equal(worker.posts.length, count)
+  } finally {
+    await worker.deactivate()
+    await rm(path, { recursive: true, force: true })
+  }
+})

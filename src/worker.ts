@@ -276,6 +276,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
         void responses.then(() => fail(`Backlog CLI watch stopped (${signal || code}).${stderr ? ` ${stderr.trim()}` : ''}`))
       })
     } catch (error) {
+      closeBoard?.()
+      closeBoard = undefined
       if (!stopped && token === generation) publish('cli-error', `Could not read Backlog.md: ${String(error)}`)
     }
   }

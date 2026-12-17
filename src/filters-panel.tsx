@@ -4,18 +4,33 @@ import {
 } from './filters'
 import type { TaskSnapshot } from './protocol'
 
-// Remembered together with the board they were set on: milestone ids repeat across boards.
+// Remembered per board, most recently changed first: milestone ids repeat across boards.
+type Entry = { workspaceId: string; filters: Partial<Filters> }
+const MAX_BOARDS = 20
 const remembered = atom<unknown>('filters', null, { persist: 'plugin' })
 
-function storedFilters(workspaceId: string | null): Partial<Filters> {
-  const value = read(remembered) as { workspaceId?: unknown; filters?: Record<string, unknown> } | null
-  const saved = value && typeof value === 'object' && value.workspaceId === workspaceId ? value.filters : undefined
-  const result: Record<string, string | boolean> = {}
-  if (saved && typeof saved === 'object') {
-    for (const field of FIELDS) if (typeof saved[field] === 'string') result[field] = saved[field] as string
-    if (typeof saved.ready === 'boolean') result.ready = saved.ready
+// Keeps only well-formed entries; anything else in storage is ignored.
+function entries(): Entry[] {
+  const value = read(remembered)
+  const result: Entry[] = []
+  if (!Array.isArray(value)) return result
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || typeof item.workspaceId !== 'string') continue
+    const saved = item.filters
+    if (!saved || typeof saved !== 'object') continue
+    const filters: Record<string, string | boolean> = {}
+    for (const field of FIELDS) if (typeof saved[field] === 'string') filters[field] = saved[field]
+    if (typeof saved.ready === 'boolean') filters.ready = saved.ready
+    result.push({ workspaceId: item.workspaceId, filters })
   }
   return result
+}
+
+const storedFilters = (workspaceId: string | null): Partial<Filters> =>
+  entries().find(item => item.workspaceId === workspaceId)?.filters ?? {}
+
+function remember(workspaceId: string, filters: Filters): void {
+  set(remembered, [{ workspaceId, filters }, ...entries().filter(item => item.workspaceId !== workspaceId)].slice(0, MAX_BOARDS))
 }
 
 export function currentFilters(snapshot: TaskSnapshot, statuses: string[]): { filters: Filters; choices: Choices } {
@@ -25,7 +40,7 @@ export function currentFilters(snapshot: TaskSnapshot, statuses: string[]): { fi
 
 export function FiltersPanel({ snapshot, current: { filters, choices } }: { snapshot: TaskSnapshot; current: ReturnType<typeof currentFilters> }) {
   const active = activeFilters(filters)
-  const change = (next: Filters) => set(remembered, { workspaceId: snapshot.workspaceId, filters: next })
+  const change = (next: Filters) => snapshot.workspaceId !== null && remember(snapshot.workspaceId, next)
   if (!choices.fields.length && !choices.ready) return null
   return <Collapsible title="Filters" description={active ? `${active} active filter${active === 1 ? '' : 's'}` : 'No active filters'}>
     <Stack gap="sm">
