@@ -3,7 +3,7 @@
   "id": "backlog-md",
   "name": "Backlog.md",
   "version": "0.1.0",
-  "description": "Browse and start Backlog.md tasks from Orca: tasks grouped by status for the focused workspace, search, and a status-bar counter.",
+  "description": "Browse and start Backlog.md tasks from Orca: tasks grouped by status for the focused workspace, search, filters, and a status-bar counter.",
   "author": {
     "name": "ebrgr",
     "url": "https://github.com/ebrgr"
@@ -38,13 +38,6 @@
         "type": "string",
         "default": "",
         "description": "Folder that contains backlog/config.yml, as an absolute path or ~/... Empty reads the focused workspace."
-      },
-      {
-        "key": "labelProjects",
-        "title": "Label to project map",
-        "type": "string",
-        "default": "",
-        "description": "With a shared board: label=project, label=project. The first entry that matches a ticket label picks the Orca project."
       },
       {
         "key": "backlogPath",

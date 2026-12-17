@@ -1,4 +1,4 @@
-import type { ActionInput } from './protocol'
+import type { ActionInput, TaskSnapshot } from './protocol'
 
 // Orca's accepted agent identifiers, from the generated agent.resume contract (API 1.8).
 const accepted = new Set('claude codebuddy codex qoder qoder-cn qwen-code gemini antigravity opencode opencode2 pi mimo-code droid grok devin omp prime-agent copilot cursor kimi muse zcode dsh jcode kiro hermes'.split(' '))
@@ -21,22 +21,16 @@ export function command(template: string, id: string, agent: string): string {
   })
 }
 
-// A malformed entry is refused, not skipped: skipping it could let a later entry send the ticket
-// to the wrong repository.
-export function projectMap(setting: string): { label: string; project: string }[] {
-  return setting.split(',').filter(entry => entry.trim()).map(entry => {
-    const [label, project, ...rest] = entry.split('=').map(part => part.trim())
-    if (!label || !project || rest.length) throw new Error(`labelProjects entry ${JSON.stringify(entry.trim())} must be label=project.`)
-    return { label: label.toLowerCase(), project }
-  })
+// Labels are free text, so match a project name ignoring case and outer spaces.
+export function hasLabel(labels: string[], name: string): boolean {
+  const wanted = name.trim().toLowerCase()
+  return labels.some(label => label.trim().toLowerCase() === wanted)
 }
-// The first entry that names one of the ticket's labels wins, whatever order the ticket lists them in.
-export function projectOf(map: ReturnType<typeof projectMap>, labels: string[]): string | undefined {
-  const own = new Set(labels.map(label => label.trim().toLowerCase()))
-  return map.find(entry => own.has(entry.label))?.project
-}
-export function mappedProject(setting: string, id: string, labels: string[]): string {
-  const project = projectOf(projectMap(setting), labels)
-  if (!project) throw new Error(`${id} has no label that labelProjects maps to an Orca project. Nothing was created.`)
-  return project
+
+// The focused project changes when a person moves between workspaces, and filter data when a milestone
+// or config.yml is edited; neither changes the tickets an action is prepared for.
+export function sameBoard(a: TaskSnapshot | null, b: TaskSnapshot | null): boolean {
+  if (!a || !b) return a === b
+  const board = ({ projects: _projects, focusedProject: _focused, board: _board, ...rest }: TaskSnapshot) => JSON.stringify(rest)
+  return a === b || board(a) === board(b)
 }
