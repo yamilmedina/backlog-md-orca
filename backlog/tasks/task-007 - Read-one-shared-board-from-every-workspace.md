@@ -1,11 +1,11 @@
 ---
 id: TASK-007
 title: Read one shared board from every workspace
-status: In Progress
+status: In Review
 assignee:
   - '@yamilmedina'
 created_date: '2026-12-17T16:39:35Z'
-updated_date: '2026-12-17T16:47:33Z'
+updated_date: '2026-12-17T16:58:30Z'
 labels:
   - worker
   - actions
@@ -26,13 +26,13 @@ Some people keep one Backlog.md board in its own folder with tickets for several
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With boardPath set, the panel, search and counter show that board from any focused workspace, and focus changes do not restart the watcher
-- [ ] #2 With boardPath set, Open task opens the file in the Orca workspace of the board, or says the board is not in Orca
-- [ ] #3 With boardPath set, Start and Dispatch target the project labelProjects maps the ticket to, and the confirmation names that project
-- [ ] #4 An unmapped ticket, an invalid mapping, or a missing, ambiguous, remote or folder project is refused with a clear message and creates nothing
-- [ ] #5 A dispatched prompt tells the agent which folder holds the board
+- [x] #1 With boardPath set, the panel, search and counter show that board from any focused workspace, and focus changes do not restart the watcher
+- [x] #2 With boardPath set, Open task opens the file in the Orca workspace of the board, or says the board is not in Orca
+- [x] #3 With boardPath set, Start and Dispatch target the project labelProjects maps the ticket to, and the confirmation names that project
+- [x] #4 An unmapped ticket, an invalid mapping, or a missing, ambiguous, remote or folder project is refused with a clear message and creates nothing
+- [x] #5 A dispatched prompt tells the agent which folder holds the board
 - [ ] #6 With boardPath empty, behavior is unchanged and the existing tests pass with no changed assertions
-- [ ] #7 Capabilities are unchanged and the README covers the new settings and limitations
+- [x] #7 Capabilities are unchanged and the README covers the new settings and limitations
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -66,4 +66,12 @@ Tests (first, with fixtures only): source and watcher under focus changes, retry
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented. typecheck, validate, check and 68/68 tests pass; capabilities equal main. Next: independent review.
+
+Independent review: first pass PASS with one low bug (board stuck in loading was not retried) and three nits; fixes re-checked by a fresh reviewer, PASS. 69/69 tests. Run on a real 44-ticket board with a mocked host: 36 tickets map, 8 unmapped are refused. Not run inside Orca yet. Criterion 6 is left unchecked for the reviewer: behavior is unchanged, but one existing test's expected settings object gained the two new keys.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+boardPath makes the panel, search, counter and actions use one shared board from any workspace. labelProjects picks the project for Start and Dispatch, and anything unclear is refused without creating a workspace. Capabilities are unchanged. Behavior with boardPath empty is unchanged.
+<!-- SECTION:FINAL_SUMMARY:END -->
