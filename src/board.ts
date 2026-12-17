@@ -1,6 +1,6 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { DEFAULT_PRIORITIES, DEFAULT_TYPES } from './filters'
 import type { BacklogTask } from './protocol'
 
@@ -17,12 +17,11 @@ export type BoardData = {
 // Parse scalars explicitly so commas and quotes inside names stay intact.
 export function yamlScalar(text: string): string {
   const value = text.trim()
-  if (value.startsWith('"')) return JSON.parse(value)
-  if (value.startsWith("'")) {
-    if (!value.endsWith("'")) throw new Error('Invalid quoted value.')
-    return value.slice(1, -1).replace(/''/g, "'")
-  }
-  return value.replace(/\s+#.*$/, '').trim()
+  const quoted = value.startsWith('"') ? value.match(/^"(?:\\.|[^"\\])*"/) : value.startsWith("'") ? value.match(/^'(?:''|[^'])*'/) : undefined
+  if (quoted === undefined) return value.replace(/\s+#.*$/, '').trim()
+  // Only a comment may follow the closing quote.
+  if (!quoted || !/^\s*(#.*)?$/.test(value.slice(quoted[0].length))) throw new Error('Invalid quoted value.')
+  return value.startsWith('"') ? JSON.parse(quoted[0]) : quoted[0].slice(1, -1).replace(/''/g, "'")
 }
 
 // Returns undefined when the key is absent and throws when its list is malformed.
@@ -55,14 +54,28 @@ export function configStatuses(config: string): string[] {
   return result
 }
 
+const MAX_MILESTONE_BYTES = 64 * 1024
+const inside = (root: string, path: string) => {
+  const remainder = relative(root, path)
+  return remainder !== '' && remainder !== '..' && !remainder.startsWith(`..${sep}`) && !isAbsolute(remainder)
+}
+
 async function readMilestones(folder: string): Promise<BoardData['milestones']> {
+  let root: string
   let names: string[]
-  try { names = (await readdir(join(folder, 'milestones'))).filter(name => name.toLowerCase().endsWith('.md')).sort() }
-  catch { return [] }
+  try {
+    root = await realpath(join(folder, 'milestones'))
+    // A milestones folder that is a link to somewhere outside the board is not read.
+    if (!inside(await realpath(folder), root)) return []
+    names = (await readdir(root)).filter(name => name.toLowerCase().endsWith('.md')).sort()
+  } catch { return [] }
   const found = new Map<string, string>()
   for (const name of names) {
     try {
-      const lines = (await readFile(join(folder, 'milestones', name), 'utf8')).split(/\r?\n/)
+      const path = await realpath(join(root, name))
+      const info = await stat(path)
+      if (!inside(root, path) || !info.isFile() || info.size > MAX_MILESTONE_BYTES) continue
+      const lines = (await readFile(path, 'utf8')).split(/\r?\n/)
       if (lines[0]?.trim() !== '---') continue
       const end = lines.indexOf('---', 1)
       const front = lines.slice(1, end < 0 ? undefined : end)

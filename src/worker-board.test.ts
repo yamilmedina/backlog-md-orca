@@ -51,3 +51,57 @@ test('snapshots carry the board, follow config and milestone edits, clean bad fi
     await rm(path, { recursive: true, force: true })
   }
 })
+
+async function boardWorkspace(mode: string, cli: string) {
+  const path = await mkdtemp(join(tmpdir(), 'backlog-worker-board-'))
+  await mkdir(join(path, 'backlog/milestones'), { recursive: true })
+  await writeFile(join(path, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\n')
+  await writeFile(join(path, 'mode'), mode)
+  const host = mockHost({ results: {
+    'workspace.readContext': { workspaceId: 'one', branch: 'main', displayName: 'one', terminals: [] },
+    'workspace.list': { workspaces: [{ id: 'one', path, kind: 'folder', name: 'one', branch: 'main', hostId: 'local' }], truncated: false }
+  } })
+  const executable = resolve(cli)
+  const worker = await mountWorker({ ...main, default: orca => main.default(orca, { ...io, executable: async file => file === executable, lookup: async () => executable }) }, { host })
+  return { path, worker }
+}
+const lastSnapshot = (worker: Awaited<ReturnType<typeof boardWorkspace>>['worker']) => (worker.posts.at(-1)?.payload ?? { state: 'loading', statuses: [], tasks: [] }) as TaskSnapshot
+
+test('editing statuses in config.yml updates the panel unless the CLI supplied its own', async () => {
+  const fallback = await boardWorkspace('normal', 'src/fixtures/backlog-fields.cjs')
+  try {
+    await until(() => (lastSnapshot(fallback.worker)).state === 'ready')
+    assert.deepEqual(lastSnapshot(fallback.worker).statuses, ['To Do', 'Done'])
+    await writeFile(join(fallback.path, 'backlog/config.yml'), 'statuses: ["Queued", "Doing", "Finished"]\n')
+    await until(() => lastSnapshot(fallback.worker).statuses.length === 3)
+    assert.deepEqual(lastSnapshot(fallback.worker).statuses, ['Queued', 'Doing', 'Finished'])
+  } finally {
+    await fallback.worker.deactivate()
+    await rm(fallback.path, { recursive: true, force: true })
+  }
+  const cli = await boardWorkspace('statuses', 'src/fixtures/backlog.cjs')
+  try {
+    await until(() => lastSnapshot(cli.worker).state === 'ready')
+    assert.deepEqual(lastSnapshot(cli.worker).statuses, ['Custom', 'Finished'])
+    await writeFile(join(cli.path, 'backlog/config.yml'), 'statuses: ["Queued", "Doing", "Finished"]\npriorities: [Urgent]\n')
+    await until(() => lastSnapshot(cli.worker).board?.priorities[0] === 'Urgent')
+    assert.deepEqual(lastSnapshot(cli.worker).statuses, ['Custom', 'Finished'])
+  } finally {
+    await cli.worker.deactivate()
+    await rm(cli.path, { recursive: true, force: true })
+  }
+})
+
+test('a failed CLI watcher also stops the board watcher', async () => {
+  const { path, worker } = await boardWorkspace('error', 'src/fixtures/backlog.cjs')
+  try {
+    await until(() => lastSnapshot(worker).state === 'cli-error')
+    const count = worker.posts.length
+    await writeFile(join(path, 'backlog/config.yml'), 'statuses: [A, B]\npriorities: [Urgent]\n')
+    await delay(500)
+    assert.equal(worker.posts.length, count)
+  } finally {
+    await worker.deactivate()
+    await rm(path, { recursive: true, force: true })
+  }
+})

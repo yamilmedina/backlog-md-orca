@@ -91,7 +91,8 @@ export default function Panel() {
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const preview = read(confirmation)
   const statuses = value.statuses
-  const { filters } = currentFilters(value)
+  const current = currentFilters(value)
+  const { filters } = current
   const narrowed = Boolean(query) || activeFilters(filters) > 0
   const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query) && matchesFilters(task, filters))
   return <Stack gap="md">
@@ -109,7 +110,7 @@ export default function Panel() {
       <Button variant="ghost" onPress={() => set(confirmation, null)}>Cancel</Button>
     </Stack> : null}
     {read(actionMessage) ? <Text>{read(actionMessage)}</Text> : null}
-    <FiltersPanel snapshot={value} />
+    <FiltersPanel snapshot={value} current={current} />
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
     {error ? <EmptyState title="Could not open task" description={error} /> : null}
     {!tasks.length ? <EmptyState title={narrowed ? 'No matching tasks' : 'No tasks to show'}

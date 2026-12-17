@@ -68,12 +68,12 @@ Work on Backlog.md task {id}. Read it with `backlog task view {id} --plain` and 
 
 ## Filters
 
-A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one non-archived task uses: milestone, priority, type, label and assignee. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them. While a search or a filter is active, a section that has matches opens, even the last status, unless you closed it yourself.
+A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one non-archived task uses: milestone, priority, type, label and assignee. Only tickets the panel can show (not archived, with a configured status) count. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them. Each section draws at most 50 tasks at first; **Show 50 more** adds 50, and the count in the heading is always the full number. While a search or a filter is active, a section that has matches opens, even the last status, unless you closed it yourself.
 
 - Milestones show their title, read from `backlog/milestones/*.md` (`id` and `title` in the front matter). Without a readable file the panel shows the id.
 - Priorities and types are listed in the order and spelling of `priorities` and `types` in `backlog/config.yml` (defaults: High, Medium, Low, and bug, feature, enhancement, task, chore, docs, spike). Values not in the config come last, and case is ignored when comparing.
 - The choices are remembered with the workspace they were set in. In another workspace they start at "all", because milestone ids repeat across boards. A remembered value that no longer exists counts as "all".
-- The CLI does not report edits to `config.yml` or to a milestone, so the worker watches `backlog/` and `backlog/milestones/` itself and refreshes the lists a moment after a change. A config that is half-edited keeps the last good lists.
+- The CLI does not report edits to `config.yml` or to a milestone, so the worker watches `backlog/` and `backlog/milestones/` itself and refreshes the lists a moment after a change. If the config cannot be read, the plugin keeps the last good lists, but the Backlog.md CLI itself stops on a malformed config, so the panel shows its error until the file is fixed and the workspace is focused again.
 
 ## Actions
 

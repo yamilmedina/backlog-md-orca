@@ -1,6 +1,6 @@
 import { atom, Button, Checkbox, Collapsible, read, Select, set, Stack } from 'orca'
 import {
-  activeFilters, ALL, filterChoices, FIELDS, NO_FILTERS, resolveFilters, type Choices, type Filters
+  activeFilters, ALL, filterChoices, FIELDS, NO_FILTERS, NONE, resolveFilters, type Choices, type Filters
 } from './filters'
 import type { TaskSnapshot } from './protocol'
 
@@ -23,15 +23,14 @@ export function currentFilters(snapshot: TaskSnapshot): { filters: Filters; choi
   return { choices, filters: resolveFilters({ ...NO_FILTERS, ...storedFilters(snapshot.workspaceId) }, choices) }
 }
 
-export function FiltersPanel({ snapshot }: { snapshot: TaskSnapshot }) {
-  const { filters, choices } = currentFilters(snapshot)
+export function FiltersPanel({ snapshot, current: { filters, choices } }: { snapshot: TaskSnapshot; current: ReturnType<typeof currentFilters> }) {
   const active = activeFilters(filters)
   const change = (next: Filters) => set(remembered, { workspaceId: snapshot.workspaceId, filters: next })
   if (!choices.fields.length && !choices.ready) return null
   return <Collapsible title="Filters" description={active ? `${active} active filter${active === 1 ? '' : 's'}` : 'No active filters'}>
     <Stack gap="sm">
       {choices.fields.map(({ field, title, options, hasNone }) => <Select key={field} label={title} value={filters[field]}
-        options={[{ value: ALL, label: 'All' }, ...options, ...(hasNone ? [{ value: 'none', label: 'None' }] : [])]}
+        options={[{ value: ALL, label: 'All' }, ...options, ...(hasNone ? [{ value: NONE, label: 'None' }] : [])]}
         onChange={value => change({ ...filters, [field]: value })} />)}
       {choices.ready ? <Checkbox label="Ready to start only" checked={filters.ready}
         onChange={ready => change({ ...filters, ready })} /> : null}

@@ -79,3 +79,15 @@ test('a remembered value that no longer exists counts as all', () => {
   assert.equal(resolveFilters({ ...NO_FILTERS, label: 'none' }, choices).label, 'none')
   assert.equal(activeFilters({ ...NO_FILTERS, label: 'none', ready: true }), 2)
 })
+
+test('choices come only from tickets that can be shown: not archived and with a configured status', () => {
+  const choices = filterChoices(snapshot([
+    task('A', { labels: ['web-app'], isReady: true }),
+    task('B', { status: 'Removed', labels: ['ghost'], milestone: 'm-9', assignees: ['zed'], isReady: true }),
+    task('C', { labels: ['gone'], archived: true })
+  ]))
+  assert.deepEqual(choices.fields.map(item => item.field), ['label'])
+  assert.deepEqual(choices.fields[0].options.map(item => item.label), ['web-app'])
+  assert.equal(choices.fields[0].hasNone, false)
+  assert.equal(filterChoices(snapshot([task('B', { status: 'Removed', isReady: true })])).ready, false)
+})

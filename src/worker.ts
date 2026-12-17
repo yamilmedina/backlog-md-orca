@@ -154,6 +154,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
   let settings = { ...DEFAULT_SETTINGS }
   let board: BoardData | undefined
   let closeBoard: (() => void) | undefined
+  // True while the CLI supplies its own statuses; they win over config.yml.
+  let cliStatuses = false
   const readSettings = async (): Promise<PluginSettings> => {
     const next = { ...DEFAULT_SETTINGS }
     if (orca.grantedCapabilities.includes('settings:own') && orca.host.has('settings.get')) {
@@ -187,6 +189,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     closeBoard?.()
     closeBoard = undefined
     board = undefined
+    cliStatuses = false
     const old = child
     child = undefined
     if (!old || old.exitCode !== null || old.signalCode !== null) return
@@ -226,7 +229,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       closeBoard = watchBoard(join(workspace.path, 'backlog'), next => {
         if (stopped || token !== generation) return
         board = next
-        publish(snapshot.state, snapshot.message, snapshot.tasks, snapshot.statuses)
+        const statuses = snapshot.state === 'ready' && !cliStatuses && next.statuses.length ? next.statuses : snapshot.statuses
+        publish(snapshot.state, snapshot.message, snapshot.tasks, statuses)
       })
       const stream = new JsonValues()
       let stderr = ''
@@ -237,6 +241,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       const fail = (message: string, state: TaskSnapshot['state'] = 'cli-error') => {
         if (stopped || token !== generation || failed) return
         failed = true
+        closeBoard?.()
+        closeBoard = undefined
         publish(state, message)
         watch.kill('SIGTERM')
       }
@@ -257,6 +263,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
               if (response.kind !== 'task-list') throw new Error('Expected a Backlog task-list response.')
               const tasks = taskList(response.tasks).map(cleanTask)
               // CLI-provided configured statuses take precedence over the limited YAML fallback.
+              cliStatuses = stringList(response.statuses)
               const statuses = stringList(response.statuses) ? response.statuses :
                 configStatuses(await readFile(join(workspace.path, 'backlog/config.yml'), 'utf8'))
               if (!stopped && token === generation && !failed) publish('ready', '', tasks, statuses)

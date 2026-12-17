@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mkdtemp, mkdir, writeFile, rm, rename } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -121,4 +121,38 @@ test('cleanTask drops optional fields with the wrong type and keeps valid ones',
   const wrong = cleanTask({ ...base, milestone: 3, priority: { a: 1 }, type: [], assignees: 'ana', isReady: 'yes' } as never)
   assert.deepEqual(wrong, base)
   assert.deepEqual(cleanTask({ ...base, assignees: ['ana', 7] } as never), { ...base, assignees: ['ana'] })
+})
+
+test('a quoted scalar followed by a comment keeps its value', async () => {
+  assert.deepEqual(configList('priorities:\n  - "Urgent" # first\n  - \'Hi\'\'gh\' # second\n  - Low # third\n', 'priorities'), ['Urgent', "Hi'gh", 'Low'])
+  const path = await folder()
+  try {
+    await mkdir(join(path, 'milestones'))
+    await writeFile(join(path, 'milestones', 'm-0.md'), '---\nid: "m-0" # id\ntitle: "Quoted" # note\n---\n')
+    await writeFile(join(path, 'milestones', 'm-1.md'), "---\nid: m-1\ntitle: 'It''s' # note\n---\n")
+    assert.deepEqual((await readBoard(path)).milestones, [{ id: 'm-0', title: 'Quoted' }, { id: 'm-1', title: "It's" }])
+  } finally { await rm(path, { recursive: true, force: true }) }
+})
+
+test('milestone files must be regular files inside the milestones folder and at most 64 KB', async () => {
+  const path = await folder()
+  const outside = await mkdtemp(join(tmpdir(), 'backlog-outside-'))
+  try {
+    await mkdir(join(path, 'milestones'))
+    await milestone(path, 'm-0 - fine.md', 'm-0', 'Fine')
+    await writeFile(join(outside, 'secret.md'), '---\nid: m-9\ntitle: Outside\n---\n')
+    await symlink(join(outside, 'secret.md'), join(path, 'milestones', 'm-9 - link.md'))
+    await symlink(join(path, 'milestones', 'm-0 - fine.md'), join(path, 'milestones', 'm-8 - inner.md'))
+    await mkdir(join(path, 'milestones', 'm-7 - folder.md'))
+    await writeFile(join(path, 'milestones', 'm-6 - big.md'), `---\nid: m-6\ntitle: Big\n---\n${'x'.repeat(64 * 1024)}`)
+    assert.deepEqual((await readBoard(path)).milestones, [{ id: 'm-0', title: 'Fine' }])
+    await rm(join(path, 'milestones'), { recursive: true })
+    await mkdir(join(outside, 'milestones'))
+    await writeFile(join(outside, 'milestones', 'm-5.md'), '---\nid: m-5\ntitle: Linked folder\n---\n')
+    await symlink(join(outside, 'milestones'), join(path, 'milestones'))
+    assert.deepEqual((await readBoard(path)).milestones, [])
+  } finally {
+    await rm(path, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
+  }
 })
