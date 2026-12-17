@@ -1,4 +1,4 @@
-import type { ActionInput } from './protocol'
+import type { ActionInput, TaskSnapshot } from './protocol'
 
 // Orca's accepted agent identifiers, from the generated agent.resume contract (API 1.8).
 const accepted = new Set('claude codebuddy codex qoder qoder-cn qwen-code gemini antigravity opencode opencode2 pi mimo-code droid grok devin omp prime-agent copilot cursor kimi muse zcode dsh jcode kiro hermes'.split(' '))
@@ -25,4 +25,11 @@ export function command(template: string, id: string, agent: string): string {
 export function hasLabel(labels: string[], name: string): boolean {
   const wanted = name.trim().toLowerCase()
   return labels.some(label => label.trim().toLowerCase() === wanted)
+}
+
+// The focused project changes when a person moves between workspaces; the board itself does not.
+export function sameBoard(a: TaskSnapshot | null, b: TaskSnapshot | null): boolean {
+  if (!a || !b) return a === b
+  const board = ({ projects: _projects, focusedProject: _focused, ...rest }: TaskSnapshot) => JSON.stringify(rest)
+  return a === b || board(a) === board(b)
 }

@@ -1,4 +1,4 @@
-import { assert, hostError, mockHost, mount, test } from 'orca/testing'
+import { assert, hostError, mockHost, mount, stored, test } from 'orca/testing'
 import * as panel from './panel'
 import { ready, states } from './panel-data'
 import type { TaskSnapshot } from './protocol'
@@ -191,6 +191,81 @@ test('a ticket that needs a project asks on its own row, continues with the choi
   assert.match(row('TASK-002'), /Action created/)
   await view.press({ text: 'Start in worktree · TASK-002' })
   assert.ok(!view.valueOf({ type: 'Select', label: 'Project to use' }))
+  await clean(view)
+})
+
+const board: TaskSnapshot = { ...ready, workspaceId: '~/notes', settings: sharedSettings, projects: ['api-server', 'web-app'], focusedProject: 'web-app', tasks: [
+  { id: 'TASK-1', title: 'Web', status: 'Queued', labels: ['Web-App'] },
+  { id: 'TASK-2', title: 'Both', status: 'Queued', labels: ['web-app ', 'api-server'] },
+  { id: 'TASK-3', title: 'Other', status: 'Queued', labels: ['docs'] },
+  { id: 'TASK-4', title: 'Api', status: 'In Review', labels: ['API-SERVER'] }
+] }
+const idsOf = (view: Awaited<ReturnType<typeof draw>>) => view.findAll({ type: 'ListItem' }).map(item => item.label!.split(' ')[0])
+
+test('the project filter starts at the current workspace and follows it, showing a ticket under each of its projects', async () => {
+  const view = await draw(board)
+  assert.equal(view.valueOf({ type: 'Select', label: 'Project' }), 'current')
+  assert.deepEqual((view.find({ type: 'Select', label: 'Project' })!.props.options as { label: string }[]).map(option => option.label),
+    ['Current workspace (web-app)', 'All projects', 'api-server', 'web-app', 'No project'])
+  assert.deepEqual(idsOf(view), ['TASK-1', 'TASK-2'])
+  await view.post('tasks.changed', { ...board, focusedProject: 'api-server' })
+  assert.deepEqual(idsOf(view), ['TASK-2', 'TASK-4'])
+  // A project with no tickets, or none at all, must not leave an empty list.
+  for (const focusedProject of ['site', null]) {
+    await view.post('tasks.changed', { ...board, focusedProject })
+    assert.equal(idsOf(view).length, 4)
+  }
+  assert.deepEqual((view.find({ type: 'Select', label: 'Project' })!.props.options as { label: string }[])[0].label, 'Current workspace')
+  await clean(view)
+})
+
+test('a chosen project is remembered across workspace switches until Current workspace is chosen again', async () => {
+  const view = await draw(board)
+  await view.select({ label: 'Project' }, 'project:api-server')
+  assert.equal(view.persisted.plugin.project, 'project:api-server')
+  await view.post('tasks.changed', { ...board, focusedProject: 'web-app' })
+  assert.deepEqual(idsOf(view), ['TASK-2', 'TASK-4'])
+  await view.select({ label: 'Project' }, 'none')
+  assert.deepEqual(idsOf(view), ['TASK-3'])
+  await view.select({ label: 'Project' }, 'all')
+  assert.equal(idsOf(view).length, 4)
+  assert.equal(view.persisted.plugin.project, 'all')
+  await view.select({ label: 'Project' }, 'current')
+  assert.deepEqual(idsOf(view), ['TASK-1', 'TASK-2'])
+  await clean(view)
+})
+
+test('stored filter values: the old default all starts at Current workspace, other choices stay, a gone project is Current workspace', async () => {
+  for (const [persisted, expected] of [
+    ['all', ['TASK-1', 'TASK-2']], ['none', ['TASK-3']], ['project:api-server', ['TASK-2', 'TASK-4']],
+    ['project:gone', ['TASK-1', 'TASK-2']], [stored('all', 2), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4']]
+  ] as const) {
+    const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': board } }), persisted: { plugin: { project: persisted } } })
+    assert.deepEqual(idsOf(view), expected)
+    await clean(view)
+  }
+})
+
+test('the project filter is absent when the worker sends no projects', async () => {
+  const { projects: _projects, focusedProject: _focused, ...withoutProjects } = board
+  for (const snapshot of [withoutProjects, ready]) {
+    const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': snapshot } }), persisted: { plugin: { project: 'none' } } })
+    assert.equal(view.find({ type: 'Select', label: 'Project' }), null)
+    assert.equal(view.findAll({ type: 'ListItem' }).length, snapshot.tasks.filter(task => task.status !== 'Finished' && task.status !== 'Done').length)
+    await clean(view)
+  }
+})
+
+test('a focus change keeps a pending confirmation, a change to the tasks removes it', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'tasks.get': board, 'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create' }
+  } }) })
+  const row = (id: string) => view.find({ type: 'ListItem', label: new RegExp(id) })!.text
+  await view.press({ text: 'Start in worktree · TASK-2' })
+  await view.post('tasks.changed', { ...board, focusedProject: 'api-server', projects: ['api-server', 'web-app', 'site'] })
+  assert.match(row('TASK-2'), /Confirm creation/)
+  await view.post('tasks.changed', { ...board, tasks: board.tasks.map(task => ({ ...task, title: 'Changed' })) })
+  assert.equal(view.find({ text: 'Confirm creation' }), null)
   await clean(view)
 })
 

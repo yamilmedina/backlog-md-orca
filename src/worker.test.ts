@@ -1,8 +1,9 @@
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdtemp, mkdir, writeFile, readFile, rm, access, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { sameBoard } from './actions'
 import * as main from './worker'
 import type { Discovery } from './worker'
 import type { TaskSnapshot } from './protocol'
@@ -794,5 +795,108 @@ test('a shared custom Start runs in the main workspace of the mapped project', a
     assert.match(preview.description, /first-repo/)
     await env.worker.request('tasks.confirm', { token: preview.token })
     assert.deepEqual(env.created(), [{ workspaceId: 'main-first', title: 'TASK-007', command: 'make task ID=TASK-007' }])
+  } finally { await env.close() }
+})
+
+const snapshotsOf = (worker: { posts: readonly { payload?: unknown }[] }) => worker.posts.map(post => post.payload as TaskSnapshot)
+
+test('a shared snapshot names the projects its labels match and the project of the focused workspace', async () => {
+  const env = await sharedWorker({}, [' First-Repo ', 'SECOND-repo', 'docs', 'board-repo'])
+  try {
+    await env.ready()
+    const [first, second, board] = env.projects
+    assert.deepEqual((await env.get()).projects, ['board-repo', 'first-repo', 'second-repo'])
+    // The focused workspace is a worktree: it has the project of its main checkout.
+    assert.equal((await env.get()).focusedProject, 'second-repo')
+    // Remote projects and plain folders are not projects of the list.
+    env.host.respond('project.list', { projects: [{ ...first, hostId: 'ssh:box' }, second, { ...board, kind: 'folder' }], truncated: false })
+    env.host.respond('workspace.readContext', context('remote-board'))
+    await env.worker.emit('workspace.changed', { context: context('remote-board') })
+    assert.deepEqual((await env.get()).projects, ['second-repo'])
+    assert.equal((await env.get()).focusedProject, null)
+    // Without a shared board there are no projects.
+    await env.api.settings.set('boardPath', '')
+    await until(async () => (await env.get()).settings?.boardPath === '')
+    assert.equal('projects' in (await env.get()), false)
+    assert.equal('focusedProject' in (await env.get()), false)
+  } finally { await env.close() }
+})
+
+test('a focus change updates the focused project without restarting the watcher, and the latest of rapid switches wins', async () => {
+  const env = await sharedWorker({}, ['first-repo', 'second-repo'])
+  try {
+    await env.ready()
+    const pid = await readFile(join(env.board, 'watch.pid'), 'utf8')
+    env.host.respond('workspace.readContext', context('main-first'))
+    await env.worker.emit('workspace.changed', { context: context('main-first') })
+    assert.equal((await env.get()).focusedProject, 'first-repo')
+    assert.equal(snapshotsOf(env.worker).at(-1)!.focusedProject, 'first-repo')
+    let slow = true
+    env.host.respond('project.list', async () => {
+      if (slow) { slow = false; await delay(80) }
+      return { projects: env.projects, truncated: false }
+    })
+    const moves = ['main-second', 'main-first', 'code'].map(id => env.worker.emit('workspace.changed', { context: context(id) }))
+    await Promise.all(moves)
+    await delay(150)
+    assert.equal((await env.get()).focusedProject, 'second-repo')
+    assert.equal(snapshotsOf(env.worker).at(-1)!.focusedProject, 'second-repo')
+    assert.equal(await readFile(join(env.board, 'watch.pid'), 'utf8'), pid)
+    assert.equal(await exists(join(env.board, 'watch.stopped')), false)
+  } finally { await env.close() }
+})
+
+test('a failing project or workspace list publishes the tasks without projects, and later calls recover', async () => {
+  const env = await sharedWorker({}, ['first-repo'])
+  try {
+    await env.ready()
+    for (const method of ['project.list', 'workspace.list']) {
+      env.host.respond(method, () => { throw hostError('action_failed', 'Orca is busy.') })
+      await env.worker.emit('workspace.changed', { context: context(method === 'project.list' ? 'main-first' : 'main-second') })
+      const snapshot = await env.get()
+      assert.equal(snapshot.state, 'ready')
+      assert.equal(snapshot.tasks.length, 1)
+      assert.equal('projects' in snapshot, false)
+      assert.equal('focusedProject' in snapshot, false)
+      env.host.respond(method, method === 'project.list' ? { projects: env.projects, truncated: false } : { workspaces: env.workspaces, truncated: false })
+    }
+    env.host.respond('project.list', { projects: env.projects, truncated: true })
+    await env.worker.emit('workspace.changed', { context: context('main-first') })
+    assert.equal('projects' in await env.get(), false)
+    env.host.respond('project.list', { projects: env.projects, truncated: false })
+    await env.worker.emit('workspace.changed', { context: context('code') })
+    assert.deepEqual((await env.get()).projects, ['first-repo'])
+    assert.deepEqual(env.worker.refusals, [])
+  } finally { await env.close() }
+})
+
+test('projects added to Orca are picked up when the tasks change', async () => {
+  const env = await sharedWorker({}, ['first-repo', 'new-repo'])
+  try {
+    await env.ready()
+    assert.deepEqual((await env.get()).projects, ['first-repo'])
+    env.host.respond('project.list', { projects: [...env.projects, env.project('p-new', 'new-repo')], truncated: false })
+    await writeFile(join(env.board, 'title'), 'Changed')
+    await until(async () => (await env.get()).tasks[0]?.title === 'Changed')
+    assert.deepEqual((await env.get()).projects, ['first-repo', 'new-repo'])
+  } finally { await env.close() }
+})
+
+test('a focus change keeps a reviewed action valid and does not count as a change of the board', async () => {
+  const env = await sharedWorker()
+  try {
+    await env.ready()
+    const reviewed = await env.worker.request('tasks.prepare', env.input) as Preview
+    for (const id of ['main-first', 'main-second', 'code']) {
+      env.host.respond('workspace.readContext', context(id))
+      await env.worker.emit('workspace.changed', { context: context(id) })
+    }
+    await env.worker.request('tasks.confirm', { token: reviewed.token })
+    assert.equal(env.created().length, 1)
+    // prepare refuses when the snapshot changed meanwhile, so the focus fields must not count.
+    const before = await env.get()
+    assert.ok(sameBoard(before, { ...before, projects: ['other'], focusedProject: 'other' }))
+    assert.equal(sameBoard(before, { ...before, tasks: [] }), false)
+    assert.equal(sameBoard(before, { ...before, workspaceId: 'other' }), false)
   } finally { await env.close() }
 })

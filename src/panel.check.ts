@@ -47,6 +47,11 @@ export default defineCheck({
         { id: 'web', name: 'web-app', path: '/code/web-app' }, { id: 'web2', name: 'web-app', path: '/work/web-app' }, { id: 'api', name: 'api-server', path: '/code/api-server' }] } })
     return { ...ready, workspaceId: '~/notes', settings: { ...DEFAULT_SETTINGS, boardPath: '~/notes' } }
   } } },
+  projectFilter: { requests: { 'tasks.get': {
+    ...catalog, workspaceId: '~/notes', settings: { ...DEFAULT_SETTINGS, boardPath: '~/notes' },
+    projects: ['api-server', 'web-app'], focusedProject: 'web-app',
+    tasks: catalog.tasks.map((task, index) => ({ ...task, labels: [index % 2 ? 'api-server' : 'web-app'] }))
+  } } },
   confirmCommand: { requests: { 'tasks.get': () => {
     set(feedback, { id: 'TASK-001', kind: 'confirm', preview: { kind: 'preview', token: 'preview-only', description: 'terminal.create\n{"workspaceId":"main","title":"TASK-001","command":"make task ID=TASK-001 AGENT=codex"}' } })
     return { ...ready, settings: { ...DEFAULT_SETTINGS, startCommand: 'make task ID={id} AGENT={agent}' } }

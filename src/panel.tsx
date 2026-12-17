@@ -2,13 +2,15 @@ import {
   atom, Badge, Button, Collapsible, EmptyState, Heading, Input, List, ListItem,
   Markdown, Select, plugin, read, Row, set, Stack, Text, type PanelContext
 } from 'orca'
-import { agents, DISPATCH_UNAVAILABLE } from './actions'
+import { agents, DISPATCH_UNAVAILABLE, hasLabel, sameBoard } from './actions'
 import type { ActionInput, ActionPreview, BacklogTask, ProjectChoice, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
 const search = atom('search', '', { persist: 'plugin' })
 // Not remembered: the project to use depends on the ticket.
 const pick = atom('')
+// Values: current, all, none, project:<name>. Before version 2 the default was all.
+const project = atom('project', 'current', { persist: 'plugin', version: 2, migrate: stored => typeof stored === 'string' && stored !== 'all' ? stored : 'current' })
 const chosenAgent = atom('')
 // Drawn on the ticket it belongs to: above a long list it would be out of sight.
 type Feedback = { id: string } & (
@@ -28,9 +30,12 @@ export function setup(ctx: PanelContext): void {
   let receivedUpdate = false
   ctx.subscriptions.push(plugin.on('tasks.changed', value => {
     receivedUpdate = true
-    // Ids repeat across boards, so a result must not move to another board's ticket.
-    if (read(feedback)?.kind !== 'created' || read(snapshot)?.workspaceId !== value.workspaceId) set(feedback, null)
-    set(openError, null)
+    // A focus change only moves the project filter: it keeps what is on screen. Ids repeat across boards,
+    // so a result must not move to another board's ticket.
+    if (!sameBoard(read(snapshot), value)) {
+      if (read(feedback)?.kind !== 'created' || read(snapshot)?.workspaceId !== value.workspaceId) set(feedback, null)
+      set(openError, null)
+    }
     set(snapshot, value)
   }))
   // A watch update can arrive before the initial request resolves; keep the newer value.
@@ -57,7 +62,7 @@ async function prepareAction(input: ActionInput) {
   set(feedback, null)
   try {
     const preview = await plugin.request('tasks.prepare', input)
-    if (read(snapshot) !== source) throw new Error('The tasks changed. Try again.')
+    if (!sameBoard(read(snapshot), source)) throw new Error('The tasks changed. Try again.')
     if (preview.kind === 'choose') { set(pick, ''); set(feedback, { id, kind: 'choose', choice: preview, input: { ...input, projectId: undefined } }) }
     else set(feedback, { id, kind: 'confirm', preview })
   }
@@ -112,19 +117,34 @@ export default function Panel() {
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const result = read(feedback)
   const failedOpen = read(openError)
+  const names = value.projects
+  const focus = names?.find(name => name === value.focusedProject) ?? null
+  const projects = names ? [
+    { value: 'current', label: focus ? `Current workspace (${focus})` : 'Current workspace' },
+    { value: 'all', label: 'All projects' },
+    ...names.map(name => ({ value: `project:${name}`, label: name })),
+    { value: 'none', label: 'No project' }
+  ] : []
+  // A remembered project that is gone must not hide every ticket.
+  const chosen = projects.some(option => option.value === read(project)) ? read(project) : 'current'
+  const wanted = chosen === 'current' ? focus : chosen.startsWith('project:') ? chosen.slice('project:'.length) : null
+  const inProject = (task: BacklogTask) => chosen === 'none' ? !names!.some(name => hasLabel(task.labels, name)) : wanted === null || hasLabel(task.labels, wanted)
+  const filtered = chosen === 'none' || wanted !== null
   const statuses = value.showDone === true ? value.statuses : value.statuses.slice(0, -1)
-  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query))
+  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && inProject(task) && matches(task, query))
   return <Stack gap="md">
     <Heading>Backlog.md</Heading>
     <Input key="search" label="Search tasks" type="search" placeholder="Search id, title or label"
       value={read(search)} onChange={text => set(search, text)} />
+    {projects.length ? <Select label="Project" value={chosen} options={projects}
+      disabled={read(busy)} onChange={value => set(project, value)} /> : null}
     <Select label="Agent" value={agent} options={availableAgents.map(value => ({ value, label: value }))}
       disabled={read(busy)} onChange={value => { set(chosenAgent, value); set(feedback, null) }} />
     {!availableAgents.length ? <Text>No accepted agents in the Agents setting.</Text> : null}
     {value.settings?.startCommand.trim() ? <Text muted>{DISPATCH_UNAVAILABLE}</Text> : null}
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
-    {!tasks.length ? <EmptyState title={query ? 'No matching tasks' : 'No tasks to show'}
-      description={query ? 'Try another id, title or label.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
+    {!tasks.length ? <EmptyState title={query || filtered ? 'No matching tasks' : 'No tasks to show'}
+      description={query ? 'Try another id, title or label.' : filtered ? 'Choose another project.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
     {statuses.map(status => {
       const items = tasks.filter(task => task.status === status)
       return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>

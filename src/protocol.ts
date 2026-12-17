@@ -31,6 +31,10 @@ export type TaskSnapshot = {
   settings?: PluginSettings
   /** Mirrors settings.showDone for the panel. */
   showDone?: boolean
+  /** Shared board only: names of the local Git projects that at least one ticket label names, sorted. */
+  projects?: string[]
+  /** Shared board only: the project of the focused workspace, null when it has none. */
+  focusedProject?: string | null
 }
 
 export type ActionInput = { workspaceId: string; id: string; agent: string; action: 'start' | 'dispatch'; projectId?: string }

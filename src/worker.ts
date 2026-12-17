@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { command, DISPATCH_UNAVAILABLE, hasLabel, validateAction } from './actions'
+import { command, DISPATCH_UNAVAILABLE, hasLabel, sameBoard, validateAction } from './actions'
 import type { ActionInput } from './protocol'
 import { execFile, type ChildProcess } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -220,8 +220,33 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       await orca.host.call('statusBar.update', { id: 'count', text, visible })
     }).catch(error => orca.log(`Could not update Backlog.md counter: ${String(error)}`))
   }
+  // Local Git project names and the focused project, as Orca last listed them; null when it could not.
+  let catalog: { names: string[]; focusedProject: string | null } | null = null
+  let catalogRequest = 0
+  const loadCatalog = async () => {
+    const request = ++catalogRequest
+    const focus = focused
+    let next: typeof catalog = null
+    try {
+      if (orca.host.has('project.list') && orca.host.has('workspace.list')) {
+        const [{ projects, truncated }, { workspaces }] = await Promise.all([orca.host.call('project.list'), orca.host.call('workspace.list')])
+        if (!truncated) {
+          const local = projects.filter(item => item.hostId === 'local' && item.kind === 'git')
+          const row = workspaces.find(item => item.id === focus)
+          const own = row?.projectId && (row.hostId ?? 'local') === 'local' ? local.find(item => item.id === row.projectId) : undefined
+          next = { names: local.map(item => item.name), focusedProject: own?.name ?? null }
+        }
+      }
+    } catch { /* Without Orca's lists the panel just draws no project filter. */ }
+    // Rapid focus changes finish in any order: only the latest request counts.
+    if (request === catalogRequest) catalog = next
+  }
   const publish = (state: TaskSnapshot['state'], message: string, tasks: BacklogTask[] = [], statuses: string[] = []) => {
-    snapshot = { state, workspaceId: source(), tasks, statuses, message, settings: { ...settings }, showDone: settings.showDone }
+    const projects = sharedBoard() && state === 'ready' && catalog ? {
+      projects: [...new Set(catalog.names.filter(name => tasks.some(task => hasLabel(task.labels, name))))].sort(),
+      focusedProject: catalog.focusedProject
+    } : {}
+    snapshot = { state, workspaceId: source(), tasks, statuses, message, settings: { ...settings }, showDone: settings.showDone, ...projects }
     orca.panels.post('tasks.changed', snapshot)
     updateCounter()
   }
@@ -244,6 +269,9 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       settings = next
       let root: string
       if (sharedBoard()) {
+        // Focus does not choose a shared board, but it picks the project filter.
+        focused = (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId ?? null
+        if (stopped || token !== generation) return
         publish('loading', 'Loading Backlog.md…')
         try { root = boardRoot(sharedBoard(), io.home) }
         catch (error) { publish('no-backlog', (error as Error).message); return }
@@ -301,6 +329,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
               // CLI-provided configured statuses take precedence over the limited YAML fallback.
               const statuses = stringList(response.statuses) ? response.statuses :
                 configStatuses(await readFile(join(root, 'backlog/config.yml'), 'utf8'))
+              if (sharedBoard()) await loadCatalog()
               if (!stopped && token === generation && !failed) publish('ready', '', tasks, statuses)
             }).catch(error => fail(`Backlog CLI error: ${String(error)}`))
           }
@@ -417,7 +446,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       }
       operation = { method: 'workspace.create', params: { projectId: target.projectId, ...(target.hostId ? { hostId: target.hostId } : {}), name: input.id.toLowerCase(), agent: input.agent, ...(prompt === undefined ? {} : { prompt }) } }
     }
-    if (stopped || token !== generation || snapshot !== originalSnapshot || originalSettings !== JSON.stringify(settings)) throw new Error('Workspace or settings changed. Prepare the action again.')
+    if (stopped || token !== generation || !sameBoard(snapshot, originalSnapshot) || originalSettings !== JSON.stringify(settings)) throw new Error('Workspace or settings changed. Prepare the action again.')
     return { operation, project }
   }
   // A single-use, worker-owned preview binds confirmation to the exact reviewed host call.
@@ -462,8 +491,14 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     if (next === focused) return
     if (sharedBoard()) {
       focused = next
-      // Focus does not choose a shared board. It only retries one that has not loaded.
-      if (snapshot.state === 'ready') return
+      // Focus does not choose a shared board: a loaded one keeps its watcher and only the focused project changes.
+      if (snapshot.state === 'ready') {
+        queue = queue.then(async () => {
+          await loadCatalog()
+          if (!stopped && snapshot.state === 'ready') publish('ready', snapshot.message, snapshot.tasks, snapshot.statuses)
+        }).catch(error => orca.log(`Could not update the focused project: ${String(error)}`))
+        return queue
+      }
     }
     return schedule()
   })
