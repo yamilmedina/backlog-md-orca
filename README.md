@@ -70,12 +70,22 @@ Work on Backlog.md task {id}. Read it with `backlog task view {id} --plain` and 
 
 ## Shared board
 
-Use this when one Backlog.md board, in its own folder, holds tickets for several code repositories:
+Use this when one Backlog.md board, in its own folder, holds tickets for several code repositories. To set it up:
 
-```text
-boardPath      ~/notes
-labelProjects  web=web-app, api=api-server
-```
+1. Add the board folder and each code repository to Orca as projects. `orca repo list --json` prints their names as `displayName`.
+2. Label each ticket with its repository, for example `backlog task edit TASK-12 --add-label web`.
+3. In Settings → Plugins → Backlog.md, set the board folder and the label map:
+
+   ```text
+   boardPath      ~/notes
+   labelProjects  web=web-app, api=api-server
+   ```
+
+4. Open the panel from any workspace. It lists the shared board's tasks. Press **Start in worktree** on one and check the `Project:` line, then choose **Cancel** or **Confirm creation**.
+
+If a ticket carries two mapped labels, put the one that should win first. With the settings above, a ticket labelled both `web` and `api` goes to `web-app`.
+
+How it behaves:
 
 - The panel, search and counter show that board whichever workspace is focused. If the board has not loaded, focusing another workspace tries again.
 - **Open task** opens the file in the Orca workspace whose folder is `boardPath`, so add that folder to Orca as a project.
