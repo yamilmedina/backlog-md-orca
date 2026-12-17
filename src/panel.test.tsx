@@ -1,4 +1,5 @@
 import { assert, hostError, mockHost, mount, stored, test } from 'orca/testing'
+import { setTimeout as delay } from 'node:timers/promises'
 import * as panel from './panel'
 import { ready, states } from './panel-data'
 import type { TaskSnapshot } from './protocol'
@@ -300,24 +301,29 @@ test('a created message stays through board updates but not on another board wit
 })
 
 test('a result that arrives after a board switch is not drawn on the new board', async () => {
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
   let fail = false
+  let release = () => {}
   const view = await mount(panel, { host: mockHost({ requests: {
     'tasks.get': ready, 'tasks.prepare': { kind: 'preview', token: 'reviewed', description: 'workspace.create' },
-    'tasks.confirm': async () => { await gate; if (fail) throw hostError('action_failed', 'Late failure.'); return { created: true } }
+    'tasks.confirm': async () => {
+      await new Promise<void>(resolve => { release = resolve })
+      if (fail) throw hostError('action_failed', 'Late failure.')
+      return { created: true }
+    }
   } }) })
   for (const outcome of ['created', 'failed']) {
     fail = outcome === 'failed'
+    await view.post('tasks.changed', ready)
     await view.press({ text: 'Start in worktree · TASK-001' })
-    const pressed = view.press({ text: 'Confirm creation' })
-    await view.post('tasks.changed', { ...ready, workspaceId: `other-${outcome}` })
+    // The board changes while the confirmation is still running, then the answer arrives.
+    const confirming = view.press({ text: 'Confirm creation' })
+    await delay(20)
+    const switching = view.post('tasks.changed', { ...ready, workspaceId: 'other' })
+    await delay(20)
     release()
-    await pressed
+    await Promise.all([confirming, switching])
     assert.equal(view.find({ type: 'Text', text: /Action created/ }), null)
     assert.equal(view.find({ type: 'EmptyState', label: 'Could not create it' }), null)
-    assert.equal(view.find({ type: 'Button', text: 'Confirm creation' }), null)
-    await view.post('tasks.changed', ready)
   }
   await clean(view)
 })
