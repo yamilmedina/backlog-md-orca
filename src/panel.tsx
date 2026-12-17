@@ -3,6 +3,7 @@ import {
   Markdown, Select, plugin, read, Row, set, Stack, Text, type PanelContext
 } from 'orca'
 import { agents, DISPATCH_UNAVAILABLE } from './actions'
+import { sectionOpen } from './sections'
 import type { ActionPreview, BacklogTask, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
@@ -11,6 +12,8 @@ const openError = atom('')
 const chosenAgent = atom('')
 export const confirmation = atom<ActionPreview | null>(null)
 const busy = atom(false)
+// Sections the person opened or closed by hand; they override the automatic state.
+const chosenSections = atom<Record<string, boolean>>({})
 const actionMessage = atom('')
 const titles: Record<TaskSnapshot['state'], string> = {
   loading: 'Loading Backlog.md…', ready: 'Backlog.md',
@@ -87,7 +90,7 @@ export default function Panel() {
   const availableAgents = agents(value.settings?.agents ?? 'claude,codex')
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const preview = read(confirmation)
-  const statuses = value.showDone === true ? value.statuses : value.statuses.slice(0, -1)
+  const statuses = value.statuses
   const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query))
   return <Stack gap="md">
     <Heading>Backlog.md</Heading>
@@ -107,10 +110,13 @@ export default function Panel() {
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
     {error ? <EmptyState title="Could not open task" description={error} /> : null}
     {!tasks.length ? <EmptyState title={query ? 'No matching tasks' : 'No tasks to show'}
-      description={query ? 'Try another id, title or label.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
-    {statuses.map(status => {
+      description={query ? 'Try another id, title or label.' : 'This workspace has no active tasks.'} /> : null}
+    {statuses.map((status, index) => {
       const items = tasks.filter(task => task.status === status)
-      return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>
+      const open = sectionOpen({ index, total: statuses.length, showDone: value.showDone === true, active: Boolean(query),
+        matches: items.length, chosen: read(chosenSections)[status] })
+      return <Collapsible key={status} title={status} description={`${items.length} tasks`} open={open}
+        onChange={next => set(chosenSections, { ...read(chosenSections), [status]: next })}>
         <List label={`${status} tasks`}>
           {items.map(task => <ListItem key={task.id} title={`${task.id} · ${task.title}`}
             >

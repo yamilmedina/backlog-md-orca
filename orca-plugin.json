@@ -51,7 +51,7 @@
         "title": "Show done tasks",
         "type": "boolean",
         "default": false,
-        "description": "Show tasks in the last configured status."
+        "description": "Start with the last configured status open. It is always listed, collapsed by default."
       },
       {
         "key": "startCommand",
