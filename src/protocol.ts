@@ -4,6 +4,10 @@ export type BacklogTask = {
   status: string
   labels: string[]
   priority?: string | null
+  milestone?: string | null
+  type?: string | null
+  assignees?: string[]
+  isReady?: boolean
   acceptanceCriteriaCompleted?: number
   acceptanceCriteriaCount?: number
   updatedAt?: string | null
@@ -25,6 +29,8 @@ export type TaskSnapshot = {
   workspaceId: string | null
   tasks: BacklogTask[]
   statuses: string[]
+  /** Read from backlog/config.yml and backlog/milestones; absent until the worker has read them. */
+  board?: { priorities: string[]; types: string[]; milestones: { id: string; title: string }[] }
   message: string
   settings?: PluginSettings
   /** Mirrors settings.showDone for the panel. */

@@ -3,7 +3,7 @@
   "id": "backlog-md",
   "name": "Backlog.md",
   "version": "0.1.0",
-  "description": "Browse and start Backlog.md tasks from Orca: tasks grouped by status for the focused workspace, search, and a status-bar counter.",
+  "description": "Browse and start Backlog.md tasks from Orca: tasks grouped by status for the focused workspace, search, filters, and a status-bar counter.",
   "author": {
     "name": "ebrgr",
     "url": "https://github.com/ebrgr"
