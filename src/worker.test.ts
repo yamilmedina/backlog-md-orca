@@ -526,7 +526,7 @@ async function sharedWorker(settings: Record<string, string> = {}, labels = ['se
       'workspace.readContext': context('code'),
       'workspace.list': { workspaces, truncated: false },
       'project.list': { projects, truncated: false },
-      'editor.open': { opened: true }, 'workspace.create': { workspaceId: 'new' }, 'terminal.create': { terminalId: 'new' }
+      'editor.open': { opened: true }, 'workspace.open': { opened: true }, 'workspace.create': { workspaceId: 'new' }, 'terminal.create': { terminalId: 'new' }
     }
   })
   let api!: OrcaWorkerApi
@@ -628,6 +628,8 @@ test('opens a shared task in the local workspace of the board', async () => {
     await env.worker.request('tasks.open', input)
     const opened = [{ workspaceId: 'board', path: 'backlog/tasks/task-007 - Example.md' }]
     assert.deepEqual(env.host.callsOf('editor.open'), opened)
+    // The code workspace is focused, so the file stays out of sight unless Orca shows the board's workspace.
+    assert.deepEqual(env.host.callsOf('workspace.open'), [{ workspaceId: 'board' }])
     env.host.respond('workspace.list', { workspaces: env.workspaces.filter(item => item.id !== 'board'), truncated: false })
     await assert.rejects(env.worker.request('tasks.open', input), /not a workspace in Orca/)
     env.host.respond('workspace.list', { workspaces: env.workspaces.filter(item => item.id !== 'board'), truncated: true })
@@ -638,6 +640,7 @@ test('opens a shared task in the local workspace of the board', async () => {
     await writeFile(join(env.code, 'secret.md'), '# Outside')
     await symlink(join(env.code, 'secret.md'), file)
     await assert.rejects(env.worker.request('tasks.open', input), /inside the workspace/)
+    assert.equal(env.host.callsOf('workspace.open').length, 1)
     assert.deepEqual(env.host.callsOf('editor.open'), opened)
   } finally { await env.close() }
 })

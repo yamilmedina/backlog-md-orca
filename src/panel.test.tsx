@@ -134,3 +134,68 @@ test('snapshot updates remove pending confirmation', async () => {
   assert.equal(view.find({ text: 'Confirm creation' }), null)
   await clean(view)
 })
+
+test('feedback appears on the ticket whose button was pressed', async () => {
+  let refuse = false
+  const view = await mount(panel, { host: mockHost({ requests: {
+    'tasks.get': ready,
+    'tasks.prepare': () => {
+      if (refuse) throw hostError('action_failed', 'No label is mapped.')
+      return { token: 'reviewed', description: 'workspace.create' }
+    },
+    'tasks.confirm': { created: true }
+  } }) })
+  const row = (id: string) => view.find({ type: 'ListItem', label: new RegExp(id) })!.text
+  await view.press({ text: 'Start in worktree · TASK-002' })
+  assert.match(row('TASK-002'), /workspace\.create[^]*Confirm creation/)
+  assert.equal(/Confirm creation/.test(row('TASK-001')), false)
+  await view.press({ text: 'Confirm creation' })
+  assert.match(row('TASK-002'), /Action created/)
+  refuse = true
+  await view.press({ text: 'Dispatch worker · TASK-001' })
+  assert.match(row('TASK-001'), /No label is mapped/)
+  assert.ok(view.find({ type: 'EmptyState', label: 'Could not prepare the action' }))
+  assert.equal(/Action created|No label/.test(row('TASK-002')), false)
+  await clean(view)
+})
+
+const shared: TaskSnapshot = { ...ready, settings: {
+  boardPath: '~/notes', labelProjects: 'ios=ios-app, web=web-app, site=web-app', backlogPath: '', counterStatus: '',
+  showDone: false, startCommand: '', dispatchPrompt: '', agents: 'codex'
+}, tasks: [
+  { id: 'TASK-1', title: 'Web', status: 'Queued', labels: ['Web'] },
+  { id: 'TASK-2', title: 'Both', status: 'Queued', labels: ['web', 'ios'] },
+  { id: 'TASK-3', title: 'Other', status: 'Queued', labels: ['docs'] },
+  { id: 'TASK-4', title: 'Site', status: 'In Review', labels: ['site'] }
+] }
+
+test('a shared board filters by the project Start would use and remembers the choice', async () => {
+  const view = await draw(shared)
+  const ids = () => view.findAll({ type: 'ListItem' }).map(item => item.label!.split(' ')[0])
+  assert.deepEqual(ids(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'])
+  await view.select({ label: 'Project' }, 'project:web-app')
+  assert.deepEqual(ids(), ['TASK-1', 'TASK-4'])
+  await view.select({ label: 'Project' }, 'project:ios-app')
+  assert.deepEqual(ids(), ['TASK-2'])
+  await view.type({ label: 'Search tasks' }, 'site', { replace: true })
+  assert.ok(view.find({ type: 'EmptyState', label: 'No matching tasks' }))
+  await view.press({ text: 'Clear search' })
+  await view.select({ label: 'Project' }, 'none')
+  assert.deepEqual(ids(), ['TASK-3'])
+  assert.equal(view.persisted.plugin.project, 'none')
+  await view.select({ label: 'Project' }, 'all')
+  assert.equal(ids().length, 4)
+  await clean(view)
+})
+
+test('the project filter is absent without a usable map and ignores a project that is gone', async () => {
+  for (const settings of [{ ...shared.settings!, boardPath: '' }, { ...shared.settings!, labelProjects: '' }, { ...shared.settings!, labelProjects: 'web' }]) {
+    const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': { ...shared, settings } } }), persisted: { plugin: { project: 'project:web-app' } } })
+    assert.equal(view.find({ type: 'Select', label: 'Project' }), null)
+    assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
+    await clean(view)
+  }
+  const view = await mount(panel, { host: mockHost({ requests: { 'tasks.get': shared } }), persisted: { plugin: { project: 'project:gone' } } })
+  assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
+  await clean(view)
+})

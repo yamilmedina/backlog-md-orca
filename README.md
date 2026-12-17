@@ -37,10 +37,10 @@ The descriptions in the second column are Orca's own, from `orca plugin inspect 
 
 | Capability | Orca's description | Why this plugin needs it |
 |---|---|---|
-| `storage:own` | Store data in the plugin's own storage folder | Remembers the panel's search text. |
+| `storage:own` | Store data in the plugin's own storage folder | Remembers the panel's search text and project filter. |
 | `workspace:read` | Read your projects and workspaces (names, branches, paths and agent status) and the terminals in them, and get notified when they change | Finds the focused workspace and its project, or the workspace and project a shared board needs, and notices when focus changes. |
 | `settings:own` | Read and change the plugin's own settings | Reads the eight settings and reloads them when they change. |
-| `workspace:write` | Open and rename your workspaces, hide projects from the sidebar or show them again, focus their terminals, open their files in Orca, and run its built-in commands | Opens a task's Markdown file in the editor. |
+| `workspace:write` | Open and rename your workspaces, hide projects from the sidebar or show them again, focus their terminals, open their files in Orca, and run its built-in commands | Opens a task's Markdown file in the editor, and shows the shared board's workspace. |
 | `workspace:create` | Create workspaces (new Git branches and worktrees) in your projects, local and SSH; a project's setup script runs as its settings say | Creates a worktree for a task, after you confirm. |
 | `agent:launch` | Start and resume agents in your workspaces, local and SSH | Starts the agent you picked in that worktree. |
 | `terminal:send` | Open terminals, close the ones it opened or that are in your focused workspace, and type and run commands in your terminals, local and SSH | Runs your `startCommand`, if you set one, in a new terminal in the project's main workspace, after you confirm. |
@@ -88,7 +88,8 @@ If a ticket carries two mapped labels, put the one that should win first. With t
 How it behaves:
 
 - The panel, search and counter show that board whichever workspace is focused. If the board has not loaded, focusing another workspace tries again.
-- **Open task** opens the file in the Orca workspace whose folder is `boardPath`, so add that folder to Orca as a project.
+- **Project** filters the list to the tickets that **Start in worktree** would send to that project, or to the ones with no project. The panel remembers the choice. The counter still counts the whole board.
+- **Open task** switches to the Orca workspace whose folder is `boardPath` and opens the file there, so add that folder to Orca as a project.
 - **Start in worktree** and **Dispatch worker** use the project that `labelProjects` gives for the ticket, not the focused one. The first entry that matches one of the ticket's labels wins. Labels ignore case; project names must match Orca's exactly. The confirmation shows the project's name and path.
 - A dispatched agent works in another repository, so its prompt also names the board folder, and `{path}` is absolute.
 
@@ -101,7 +102,7 @@ Pick an agent, then an action on a task:
 - **Start in worktree** creates a worktree named after the task id in lower case and starts the agent there. If `startCommand` is set, it opens a terminal in the project's main workspace and runs the command instead, for example `make issue.worktree ISSUE={num} AGENT={agent}`.
 - **Dispatch worker** creates the same worktree and starts the agent with a prompt built from `dispatchPrompt` and the task. It only starts the agent; it does not create an Orca orchestration task or wait for a report.
 
-Before either action runs, the panel shows **Confirm task action** with the exact Orca call and its parameters. Choose **Confirm creation** or **Cancel**. The preview creates nothing. Each confirmation works once, and the worker checks the focused workspace or shared board, the task, the settings and the call again before it creates anything. Opening a task file needs no confirmation.
+Before either action runs, the task shows **Confirm task action** with the exact Orca call and its parameters. Choose **Confirm creation** or **Cancel**. The preview creates nothing. Each confirmation works once, and the worker checks the focused workspace or shared board, the task, the settings and the call again before it creates anything. Opening a task file needs no confirmation.
 
 ## Security
 

@@ -339,6 +339,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     const path = await taskPath(workspace.path, task)
     if (stopped || token !== generation) throw new Error('Focused workspace changed before opening the task.')
     await orca.host.call('editor.open', { workspaceId: workspace.id, path })
+    // editor.open adds a tab without showing its workspace, and a shared board is rarely the focused one.
+    if (sharedBoard()) await orca.host.call('workspace.open', { workspaceId: workspace.id })
     return { opened: true as const }
   })
   const requireMethod = (method: Parameters<typeof orca.host.has>[0]) => {

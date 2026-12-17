@@ -1,11 +1,11 @@
 ---
 id: TASK-007
 title: Read one shared board from every workspace
-status: In Review
+status: In Progress
 assignee:
   - '@yamilmedina'
 created_date: '2026-12-17T16:39:35Z'
-updated_date: '2026-12-17T16:58:30Z'
+updated_date: '2026-12-17T17:15:50Z'
 labels:
   - worker
   - actions
@@ -33,6 +33,9 @@ Some people keep one Backlog.md board in its own folder with tickets for several
 - [x] #5 A dispatched prompt tells the agent which folder holds the board
 - [ ] #6 With boardPath empty, behavior is unchanged and the existing tests pass with no changed assertions
 - [x] #7 Capabilities are unchanged and the README covers the new settings and limitations
+- [ ] #8 With a shared board, Open task also shows the board workspace, so the opened file is visible
+- [ ] #9 A confirmation, refusal or result appears on the ticket whose button was pressed, not only at the top of a long list
+- [ ] #10 With labelProjects set, the panel filters tickets by project, including tickets without one, and remembers the choice
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -68,6 +71,8 @@ Tests (first, with fixtures only): source and watcher under focus changes, retry
 Implemented. typecheck, validate, check and 68/68 tests pass; capabilities equal main. Next: independent review.
 
 Independent review: first pass PASS with one low bug (board stuck in loading was not retried) and three nits; fixes re-checked by a fresh reviewer, PASS. 69/69 tests. Run on a real 44-ticket board with a mocked host: 36 tickets map, 8 unmapped are refused. Not run inside Orca yet. Criterion 6 is left unchecked for the reviewer: behavior is unchanged, but one existing test's expected settings object gained the two new keys.
+
+Live use found: Open left the file in a hidden workspace, and confirmations were off screen in a long list. Requested: filter by project. Next: fix all three.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
