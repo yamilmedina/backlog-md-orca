@@ -1,6 +1,6 @@
 # Backlog.md for Orca
 
-Browse and start Backlog.md tasks from Orca's right sidebar. The panel shows the tasks of the focused workspace, grouped by the statuses in your Backlog.md config, each with its ticket count, and every task's labels, priority and acceptance-criteria progress. The last status, usually Done, starts collapsed. You can search by id, title or label, narrow the board with filters, and **Open task** opens the task's Markdown file in Orca. A counter in the status bar shows how many tasks sit in one status, such as `In Review`.
+Browse and start Backlog.md tasks from Orca's right sidebar. The panel shows the tasks of the focused workspace, grouped by the statuses in your Backlog.md config, with each task's labels, priority and acceptance-criteria progress. You can search by id, title or label, narrow the board with filters, and **Open task** opens the task's Markdown file in Orca. A counter in the status bar shows how many tasks sit in one status, such as `In Review`.
 
 ![Backlog.md for Orca cover](assets/cover.png)
 
@@ -55,7 +55,7 @@ You find these under the plugin in Orca's plugin settings.
 |---|---|---|
 | `backlogPath` | `""` | Absolute path to the `backlog` executable. Empty means auto-detect. |
 | `counterStatus` | `""` | The status to count, spelled exactly. Empty uses the second-to-last configured status, or the only one if there is just one. Archived tasks are not counted. |
-| `showDone` | `false` | Starts the last configured status open. It is always listed, collapsed by default, and a search that matches inside it opens it. Archived tasks are never shown. |
+| `showDone` | `false` | Shows tasks in the last configured status. Archived tasks stay hidden. |
 | `startCommand` | `""` | Empty creates an Orca worktree. Otherwise the command runs in the project's main workspace. It accepts only the `{id}`, `{num}` and `{agent}` placeholders and refuses any other `{...}`. |
 | `dispatchPrompt` | See below | Multiline prompt for the agent, with `{id}`, `{title}` and `{path}`. The values are inserted as JSON strings, and the prompt marks them as untrusted data. |
 | `agents` | `"claude,codex"` | Comma-separated agent ids offered in the selector. Duplicates and ids Orca does not accept are dropped. |
@@ -68,7 +68,7 @@ Work on Backlog.md task {id}. Read it with `backlog task view {id} --plain` and 
 
 ## Filters
 
-A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one non-archived task uses: milestone, priority, type, label and assignee. Only tickets the panel can show (not archived, with a configured status) count. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them. Each section draws at most 50 tasks at first; **Show 50 more** adds 50, and the count in the heading is always the full number. While a search or a filter is active, a section that has matches opens, even the last status, unless you closed it yourself.
+A **Filters** section, closed by default, narrows the board; its description shows how many filters are active. It offers a filter only for a field that at least one non-archived task uses: milestone, priority, type, label and assignee. Filters cover the tasks the panel shows: not archived, and in a visible status, so the last status counts only with `showDone`. Each is a selector with one value: all, one of the values in use, or **None** when some tasks lack the field. **Ready to start only** appears when the CLI reports `isReady`. Filters combine with each other and with the search, **Clear filters** resets them, and the count on each status follows them.
 
 - Milestones show their title, read from `backlog/milestones/*.md` (`id` and `title` in the front matter). Without a readable file the panel shows the id.
 - Priorities and types are listed in the order and spelling of `priorities` and `types` in `backlog/config.yml` (defaults: High, Medium, Low, and bug, feature, enhancement, task, chore, docs, spike). Values not in the config come last, and case is ignored when comparing.

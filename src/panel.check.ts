@@ -57,7 +57,7 @@ export default defineCheck({
     persisted: { plugin: { filters: { workspaceId: 'demo', filters: { label: 'v:web-app', milestone: 'v:m-1', ready: true } } } } },
   filtersOtherBoard: { requests: { 'tasks.get': filterable },
     persisted: { plugin: { filters: { workspaceId: 'another-board', filters: { label: 'v:web-app' } } } } },
-  filtersLastStatus: { requests: { 'tasks.get': filterable },
+  filtersShowDone: { requests: { 'tasks.get': { ...filterable, showDone: true } },
     persisted: { plugin: { filters: { workspaceId: 'demo', filters: { priority: 'v:low' } } } } },
   grouped: { requests: { 'tasks.get': ready, 'tasks.open': { opened: true } } },
   showDone: { requests: { 'tasks.get': { ...ready, showDone: true } } },

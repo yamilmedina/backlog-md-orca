@@ -33,9 +33,13 @@ function rawValues(task: BacklogTask, field: Field): string[] {
 }
 const valuesOf = (task: BacklogTask, field: Field) => rawValues(task, field).map(value => normal(field, value))
 
-export function filterChoices(snapshot: TaskSnapshot): Choices {
+// Statuses the panel lists: the last one only with showDone.
+export const visibleStatuses = (snapshot: TaskSnapshot): string[] =>
+  snapshot.showDone === true ? snapshot.statuses : snapshot.statuses.slice(0, -1)
+
+export function filterChoices(snapshot: TaskSnapshot, statuses: string[]): Choices {
   // Only tickets the panel can show count.
-  const tasks = snapshot.tasks.filter(task => !task.archived && snapshot.statuses.includes(task.status))
+  const tasks = snapshot.tasks.filter(task => !task.archived && statuses.includes(task.status))
   const fields: FieldChoices[] = []
   for (const field of FIELDS) {
     // Maps each comparable value to the first spelling seen.

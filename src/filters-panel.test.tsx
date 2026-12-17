@@ -35,7 +35,7 @@ test('Filters starts closed, counts active filters and lists only used fields', 
 })
 
 test('fields no active ticket uses are not offered, nor the ready checkbox without isReady', async () => {
-  const plain = { ...board, tasks: board.tasks.filter(task => task.id === 'TASK-4' || task.id === 'TASK-5').map(({ isReady, ...rest }) => rest) }
+  const plain = { ...board, showDone: true, tasks: board.tasks.filter(task => task.id === 'TASK-4' || task.id === 'TASK-5').map(({ isReady, ...rest }) => rest) }
   const view = await draw(plain)
   await view.toggle({ type: 'Collapsible', label: 'Filters' })
   assert.deepEqual(view.findAll({ type: 'Select' }).map(item => item.label), ['Agent', 'Milestone', 'Priority'])
@@ -71,8 +71,8 @@ test('milestones show titles, priorities follow config order and none appears on
   await view.unmount()
 })
 
-test('filters work with search, and a match in the last status opens it', async () => {
-  const view = await draw()
+test('filters work with search in every visible status', async () => {
+  const view = await draw({ ...board, showDone: true })
   await view.toggle({ type: 'Collapsible', label: 'Filters' })
   await view.select({ type: 'Select', label: 'Milestone' }, 'v:m-1')
   assert.deepEqual(items(view), ['TASK-1', 'TASK-3', 'TASK-4'])
@@ -103,4 +103,27 @@ test('malformed stored filters are ignored', async () => {
     assert.deepEqual(view.errors, [])
     await view.unmount()
   }
+})
+
+test('values used only by tickets in the hidden last status are not offered until showDone is on', async () => {
+  const view = await draw()
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  assert.deepEqual(labels(view, 'Milestone'), ['All', 'Launch', 'None'])
+  await view.post('tasks.changed', { ...board, tasks: board.tasks.map(task => task.id === 'TASK-3' ? { ...task, milestone: undefined } : task).filter(task => task.id !== 'TASK-1') })
+  assert.equal(view.find({ type: 'Select', label: 'Milestone' }), null)
+  await view.post('tasks.changed', { ...board, showDone: true, tasks: board.tasks.map(task => task.id === 'TASK-3' ? { ...task, milestone: undefined } : task).filter(task => task.id !== 'TASK-1') })
+  assert.deepEqual(labels(view, 'Milestone'), ['All', 'Launch', 'None'])
+  await view.unmount()
+})
+
+test('with nothing matching, the empty state follows the search or filter, else the hidden last status', async () => {
+  const view = await draw({ ...board, tasks: board.tasks.filter(task => task.status === 'Done') })
+  assert.ok(view.find({ type: 'EmptyState', label: 'No tasks to show' }))
+  assert.match(view.find({ type: 'EmptyState' })!.text, /last status are hidden/)
+  await view.type({ label: 'Search tasks' }, 'nothing', { replace: true })
+  assert.ok(view.find({ type: 'EmptyState', label: 'No matching tasks' }))
+  await view.unmount()
+  const filtered = await draw(board, { filters: { workspaceId: 'web-app', filters: { label: 'v:web-app', type: 'v:bug' } } })
+  assert.ok(filtered.find({ type: 'EmptyState', label: 'No matching tasks' }))
+  await filtered.unmount()
 })

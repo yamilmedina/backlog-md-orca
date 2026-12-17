@@ -7,8 +7,6 @@ async function draw(snapshot: TaskSnapshot = ready) {
   return mount(panel, { host: mockHost({ requests: { 'tasks.get': snapshot, 'tasks.open': { opened: true } } }) })
 }
 
-const sections = (view: Awaited<ReturnType<typeof draw>>) => view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters')
-
 async function clean(view: Awaited<ReturnType<typeof draw>>) {
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
@@ -16,11 +14,9 @@ async function clean(view: Awaited<ReturnType<typeof draw>>) {
   await view.unmount()
 }
 
-test('every status has a section with its count, in order, and the last one starts collapsed', async () => {
+test('groups follow snapshot order, hide the last status by default and show task metadata', async () => {
   const view = await draw()
-  const found = sections(view)
-  assert.deepEqual(found.map(item => item.label), ['Queued', 'In Review', 'Finished'])
-  for (const section of found) assert.match(section.text, /1 tasks/)
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => item.label), ['Queued', 'In Review'])
   assert.deepEqual(view.findAll({ type: 'ListItem' }).map(item => item.label), ['TASK-001 · Build the list', 'TASK-002 · Polish keyboard navigation'])
   assert.ok(view.find({ type: 'Badge', text: 'accessibility' }))
   assert.ok(view.find({ type: 'Badge', text: 'high' }))
@@ -29,36 +25,15 @@ test('every status has a section with its count, in order, and the last one star
   assert.equal(view.find({ type: 'ListItem', label: /TASK-001/ }), null)
   await view.toggle({ type: 'Collapsible', label: 'Queued' })
   assert.ok(view.find({ type: 'ListItem', label: /TASK-001/ }))
-  await view.toggle({ type: 'Collapsible', label: 'Finished' })
-  assert.ok(view.find({ type: 'ListItem', label: /TASK-003/ }))
   await clean(view)
 })
 
-test('showDone explicitly true opens the last status and updates from events', async () => {
+test('showDone explicitly true reveals the configured last status and updates from events', async () => {
   const view = await draw({ ...ready, showDone: true })
-  assert.deepEqual(sections(view).map(item => item.label), ready.statuses)
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => item.label), ready.statuses)
   assert.ok(view.find({ type: 'ListItem', label: /TASK-003/ }))
   await view.post('tasks.changed', { ...ready, showDone: false })
   assert.equal(view.find({ type: 'ListItem', label: /TASK-003/ }), null)
-  await clean(view)
-})
-
-test('search finds tasks in the last status and opens its section unless the user closed it', async () => {
-  const view = await draw()
-  await view.type({ label: 'Search tasks' }, 'ship', { replace: true })
-  assert.deepEqual(view.findAll({ type: 'ListItem' }).map(item => item.label), ['TASK-003 · Ship the panel'])
-  assert.match(view.find({ type: 'Collapsible', label: 'Finished' })!.text, /1 tasks/)
-  await view.toggle({ type: 'Collapsible', label: 'Finished' })
-  assert.equal(view.find({ type: 'ListItem', label: /TASK-003/ }), null)
-  await view.type({ label: 'Search tasks' }, '', { replace: true })
-  assert.equal(view.find({ type: 'ListItem', label: /TASK-003/ }), null)
-  await clean(view)
-})
-
-test('archived tasks stay hidden in every status', async () => {
-  const view = await draw({ ...ready, showDone: true, tasks: [...ready.tasks, { id: 'TASK-009', title: 'Old', status: 'Finished', labels: [], archived: true }] })
-  assert.equal(view.find({ type: 'ListItem', label: /TASK-009/ }), null)
-  assert.match(view.find({ type: 'Collapsible', label: 'Finished' })!.text, /1 tasks/)
   await clean(view)
 })
 

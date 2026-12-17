@@ -4,8 +4,7 @@ import {
 } from 'orca'
 import { agents, DISPATCH_UNAVAILABLE } from './actions'
 import { currentFilters, FiltersPanel } from './filters-panel'
-import { activeFilters, matchesFilters } from './filters'
-import { chooseSection, PAGE, sectionOpen, sectionState, showMore } from './sections'
+import { activeFilters, matchesFilters, visibleStatuses } from './filters'
 import type { ActionPreview, BacklogTask, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
@@ -90,11 +89,10 @@ export default function Panel() {
   const availableAgents = agents(value.settings?.agents ?? 'claude,codex')
   const agent = availableAgents.includes(read(chosenAgent)) ? read(chosenAgent) : availableAgents[0] ?? ''
   const preview = read(confirmation)
-  const statuses = value.statuses
-  const current = currentFilters(value)
-  const { filters } = current
-  const narrowed = Boolean(query) || activeFilters(filters) > 0
-  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query) && matchesFilters(task, filters))
+  const statuses = visibleStatuses(value)
+  const current = currentFilters(value, statuses)
+  const narrowed = Boolean(query) || activeFilters(current.filters) > 0
+  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && matches(task, query) && matchesFilters(task, current.filters))
   return <Stack gap="md">
     <Heading>Backlog.md</Heading>
     <Input key="search" label="Search tasks" type="search" placeholder="Search id, title or label"
@@ -114,18 +112,12 @@ export default function Panel() {
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
     {error ? <EmptyState title="Could not open task" description={error} /> : null}
     {!tasks.length ? <EmptyState title={narrowed ? 'No matching tasks' : 'No tasks to show'}
-      description={narrowed ? 'Try another search or clear the filters.' : 'This workspace has no active tasks.'} /> : null}
-    {statuses.map((status, index) => {
+      description={narrowed ? 'Try another search or clear the filters.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
+    {statuses.map(status => {
       const items = tasks.filter(task => task.status === status)
-      const sections = sectionState(value.workspaceId)
-      const open = sectionOpen({ index, total: statuses.length, showDone: value.showDone === true, active: narrowed,
-        matches: items.length, chosen: sections.open[status] })
-      // Rows of a closed section are never built: Orca refuses a tree above 5000 nodes.
-      const shown = open ? items.slice(0, PAGE + (sections.extra[status] ?? 0)) : []
-      return <Collapsible key={status} title={status} description={`${items.length} tasks`} open={open}
-        onChange={next => chooseSection(value.workspaceId, status, next)}>
+      return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>
         <List label={`${status} tasks`}>
-          {shown.map(task => <ListItem key={task.id} title={`${task.id} · ${task.title}`}
+          {items.map(task => <ListItem key={task.id} title={`${task.id} · ${task.title}`}
             >
             <Row gap="xs" wrap>
               {task.labels.map(label => <Badge key={label}>{label}</Badge>)}
@@ -141,8 +133,6 @@ export default function Panel() {
             </Row>
           </ListItem>)}
         </List>
-        {shown.length < items.length && open ? <Button variant="ghost" onPress={() => showMore(value.workspaceId, status)}>
-          {`Show ${Math.min(PAGE, items.length - shown.length)} more · ${status}`}</Button> : null}
       </Collapsible>
     })}
   </Stack>

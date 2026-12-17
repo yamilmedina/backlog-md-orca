@@ -18,8 +18,8 @@ function storedFilters(workspaceId: string | null): Partial<Filters> {
   return result
 }
 
-export function currentFilters(snapshot: TaskSnapshot): { filters: Filters; choices: Choices } {
-  const choices = filterChoices(snapshot)
+export function currentFilters(snapshot: TaskSnapshot, statuses: string[]): { filters: Filters; choices: Choices } {
+  const choices = filterChoices(snapshot, statuses)
   return { choices, filters: resolveFilters({ ...NO_FILTERS, ...storedFilters(snapshot.workspaceId) }, choices) }
 }
 

@@ -1,10 +1,12 @@
 import { assert, test } from 'orca/testing'
-import { activeFilters, choiceOf, filterChoices, matchesFilters, NO_FILTERS, resolveFilters } from './filters'
+import { activeFilters, choiceOf, filterChoices as choicesFor, matchesFilters, NO_FILTERS, resolveFilters, visibleStatuses } from './filters'
 import type { BacklogTask, TaskSnapshot } from './protocol'
 
 const task = (id: string, extra: Partial<BacklogTask> = {}): BacklogTask => ({ id, title: id, status: 'To Do', labels: [], ...extra })
 const snapshot = (tasks: BacklogTask[], board?: TaskSnapshot['board']): TaskSnapshot =>
   ({ state: 'ready', workspaceId: 'w', statuses: ['To Do', 'Done'], message: '', tasks, ...(board ? { board } : {}) })
+
+const filterChoices = (value: TaskSnapshot) => choicesFor(value, value.statuses)
 
 test('offers only fields that an active task uses', () => {
   const none = filterChoices(snapshot([task('A')]))
@@ -90,4 +92,21 @@ test('choices come only from tickets that can be shown: not archived and with a 
   assert.deepEqual(choices.fields[0].options.map(item => item.label), ['web-app'])
   assert.equal(choices.fields[0].hasNone, false)
   assert.equal(filterChoices(snapshot([task('B', { status: 'Removed', isReady: true })])).ready, false)
+})
+
+test('with the last status hidden, its tickets add no values, none or ready', () => {
+  const value = snapshot([
+    task('A', { labels: ['web-app'] }),
+    task('B', { status: 'Done', labels: ['archive-only'], milestone: 'm-1', isReady: true }),
+    task('C', { status: 'Done' })
+  ])
+  const hidden = choicesFor(value, visibleStatuses(value))
+  assert.deepEqual(hidden.fields.map(item => item.field), ['label'])
+  assert.deepEqual(hidden.fields[0].options.map(item => item.label), ['web-app'])
+  assert.equal(hidden.fields[0].hasNone, false)
+  assert.equal(hidden.ready, false)
+  const shown = choicesFor({ ...value, showDone: true }, visibleStatuses({ ...value, showDone: true }))
+  assert.deepEqual(shown.fields.map(item => item.field), ['milestone', 'label'])
+  assert.equal(shown.fields[1].hasNone, true)
+  assert.equal(shown.ready, true)
 })
