@@ -5,7 +5,7 @@ import {
 import { agents, DISPATCH_UNAVAILABLE } from './actions'
 import { currentFilters, FiltersPanel } from './filters-panel'
 import { activeFilters, matchesFilters } from './filters'
-import { sectionOpen } from './sections'
+import { chooseSection, PAGE, sectionOpen, sectionState, showMore } from './sections'
 import type { ActionPreview, BacklogTask, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
@@ -14,8 +14,6 @@ const openError = atom('')
 const chosenAgent = atom('')
 export const confirmation = atom<ActionPreview | null>(null)
 const busy = atom(false)
-// Sections the person opened or closed by hand; they override the automatic state.
-const chosenSections = atom<Record<string, boolean>>({})
 const actionMessage = atom('')
 const titles: Record<TaskSnapshot['state'], string> = {
   loading: 'Loading Backlog.md…', ready: 'Backlog.md',
@@ -118,12 +116,15 @@ export default function Panel() {
       description={narrowed ? 'Try another search or clear the filters.' : 'This workspace has no active tasks.'} /> : null}
     {statuses.map((status, index) => {
       const items = tasks.filter(task => task.status === status)
+      const sections = sectionState(value.workspaceId)
       const open = sectionOpen({ index, total: statuses.length, showDone: value.showDone === true, active: narrowed,
-        matches: items.length, chosen: read(chosenSections)[status] })
+        matches: items.length, chosen: sections.open[status] })
+      // Rows of a closed section are never built: Orca refuses a tree above 5000 nodes.
+      const shown = open ? items.slice(0, PAGE + (sections.extra[status] ?? 0)) : []
       return <Collapsible key={status} title={status} description={`${items.length} tasks`} open={open}
-        onChange={next => set(chosenSections, { ...read(chosenSections), [status]: next })}>
+        onChange={next => chooseSection(value.workspaceId, status, next)}>
         <List label={`${status} tasks`}>
-          {items.map(task => <ListItem key={task.id} title={`${task.id} · ${task.title}`}
+          {shown.map(task => <ListItem key={task.id} title={`${task.id} · ${task.title}`}
             >
             <Row gap="xs" wrap>
               {task.labels.map(label => <Badge key={label}>{label}</Badge>)}
@@ -139,6 +140,8 @@ export default function Panel() {
             </Row>
           </ListItem>)}
         </List>
+        {shown.length < items.length && open ? <Button variant="ghost" onPress={() => showMore(value.workspaceId, status)}>
+          {`Show ${Math.min(PAGE, items.length - shown.length)} more · ${status}`}</Button> : null}
       </Collapsible>
     })}
   </Stack>
