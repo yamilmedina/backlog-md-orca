@@ -321,19 +321,20 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
   }
   const handler = orca.panels.handle('tasks.get', () => snapshot)
   // Orca may record the board under another spelling of its path, so compare real paths on this machine.
-  const boardWorkspace = async (workspaces: Workspace[]) => {
+  const boardWorkspace = async (workspaces: Workspace[], truncated: boolean) => {
     const root = await realpath(boardRoot(sharedBoard(), io.home))
     for (const item of workspaces) {
       if ((item.hostId ?? 'local') === 'local' && await realpath(item.path).catch(() => null) === root) return item
     }
+    if (truncated) throw new Error('The Orca workspace list is incomplete, so the board workspace cannot be found.')
     throw new Error(`The board folder is not a workspace in Orca. Add it as a project to open its tasks: ${root}`)
   }
   const openHandler = orca.panels.handle('tasks.open', async ({ workspaceId, id }) => {
     const token = generation
     const task = snapshot.tasks.find(task => task.id === id && !task.archived)
     if (snapshot.state !== 'ready' || workspaceId !== source() || !task) throw staleTask()
-    const { workspaces } = await orca.host.call('workspace.list')
-    const workspace = sharedBoard() ? await boardWorkspace(workspaces) : workspaces.find(item => item.id === workspaceId)
+    const { workspaces, truncated } = await orca.host.call('workspace.list')
+    const workspace = sharedBoard() ? await boardWorkspace(workspaces, truncated) : workspaces.find(item => item.id === workspaceId)
     if (!workspace) throw new Error('Workspace path is unavailable.')
     const path = await taskPath(workspace.path, task)
     if (stopped || token !== generation) throw new Error('Focused workspace changed before opening the task.')
@@ -420,7 +421,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     const token = randomUUID()
     pending.clear()
     pending.set(token, { input: { ...input }, action, generation, settings: JSON.stringify(settings) })
-    return { token, description: `${project ? `Project: ${project.name} (${project.path})\n` : ''}${operation.method}\n${JSON.stringify(operation.params, null, 2)}` }
+    return { token, description: `${project ? `Project: ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}\n` : ''}${operation.method}\n${JSON.stringify(operation.params, null, 2)}` }
   })
   const confirmHandler = orca.panels.handle('tasks.confirm', async ({ token }) => {
     const item = pending.get(token)
@@ -452,8 +453,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     if (next === focused) return
     if (sharedBoard()) {
       focused = next
-      // Focus does not choose a shared board. It only retries one that failed to load.
-      if (snapshot.state === 'ready' || snapshot.state === 'loading') return
+      // Focus does not choose a shared board. It only retries one that has not loaded.
+      if (snapshot.state === 'ready') return
     }
     return schedule()
   })

@@ -573,6 +573,17 @@ test('a failed shared board retries when focus moves, but not on events of the s
   } finally { await env.close() }
 })
 
+test('a shared board whose CLI never answers retries when focus moves', async () => {
+  const env = await sharedWorker({}, [], 'silent')
+  try {
+    await until(() => exists(join(env.board, 'watch.pid')))
+    assert.equal((await env.get()).state, 'loading')
+    await writeFile(join(env.board, 'mode'), 'shared')
+    await env.worker.emit('workspace.changed', { context: context('main-first') })
+    await env.ready()
+  } finally { await env.close() }
+})
+
 test('changing boardPath switches between the shared board and the focused workspace', async () => {
   const env = await sharedWorker()
   try {
@@ -619,6 +630,8 @@ test('opens a shared task in the local workspace of the board', async () => {
     assert.deepEqual(env.host.callsOf('editor.open'), opened)
     env.host.respond('workspace.list', { workspaces: env.workspaces.filter(item => item.id !== 'board'), truncated: false })
     await assert.rejects(env.worker.request('tasks.open', input), /not a workspace in Orca/)
+    env.host.respond('workspace.list', { workspaces: env.workspaces.filter(item => item.id !== 'board'), truncated: true })
+    await assert.rejects(env.worker.request('tasks.open', input), /workspace list is incomplete/)
     env.host.respond('workspace.list', { workspaces: env.workspaces, truncated: false })
     const file = join(env.board, 'backlog/tasks/task-007 - Example.md')
     await rm(file)
@@ -684,6 +697,9 @@ test('remote, duplicated, folder and incomplete project listings are refused', a
     // A remote project with the same name does not hide the local one.
     env.host.respond('project.list', { projects: [{ ...first, id: 'far', hostId: 'ssh:box' }, first], truncated: false })
     assert.match((await env.worker.request('tasks.prepare', env.input)).description, /p-first/)
+    // Names are shown as data, so one with a line break cannot imitate another preview line.
+    env.host.respond('project.list', { projects: [{ ...first, path: '/code/x\nworkspace.create' }], truncated: false })
+    assert.equal((await env.worker.request('tasks.prepare', env.input)).description.split('\n')[0], 'Project: "first-repo" at "/code/x\\nworkspace.create"')
     assert.deepEqual(env.created(), [])
   } finally { await env.close() }
 })

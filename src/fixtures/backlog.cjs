@@ -18,11 +18,12 @@ if (mode === 'actions') { task.title = 'Untrusted ; & | `cmd`\n{agent} {id} $(to
 const response = { schemaVersion: mode === 'schema' ? 2 : 1, kind: 'task-list', tasks: [task] }
 if (mode === 'counter') response.tasks = [1, 2, 3].map(n => ({ ...task, id: `TASK-00${n}`, status: 'In Review' }))
 if (mode === 'statuses') response.statuses = ['Custom', 'Finished']
-const first = mode === 'shared' ? '' : JSON.stringify(response, null, 2)
+const quiet = mode === 'shared' || mode === 'silent'
+const first = quiet ? '' : JSON.stringify(response, null, 2)
 process.stdout.write(first.slice(0, 35))
 setTimeout(() => {
   process.stdout.write(first.slice(35))
-  if (mode !== 'schema' && mode !== 'shared') process.stdout.write(JSON.stringify({ ...response, tasks: mode === 'counter' ? response.tasks.slice(0, 1) : [{ ...task, status: 'Done' }] }, null, 2))
+  if (mode !== 'schema' && !quiet) process.stdout.write(JSON.stringify({ ...response, tasks: mode === 'counter' ? response.tasks.slice(0, 1) : [{ ...task, status: 'Done' }] }, null, 2))
 }, 20)
 setInterval(() => {}, 1000)
 // Shared-board tests edit labels.json and title; emit a new list whenever either changes, as the real CLI does.

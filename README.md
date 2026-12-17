@@ -77,7 +77,7 @@ boardPath      ~/notes
 labelProjects  web=web-app, api=api-server
 ```
 
-- The panel, search and counter show that board whichever workspace is focused. If the board fails to load, focusing another workspace tries again.
+- The panel, search and counter show that board whichever workspace is focused. If the board has not loaded, focusing another workspace tries again.
 - **Open task** opens the file in the Orca workspace whose folder is `boardPath`, so add that folder to Orca as a project.
 - **Start in worktree** and **Dispatch worker** use the project that `labelProjects` gives for the ticket, not the focused one. The first entry that matches one of the ticket's labels wins. Labels ignore case; project names must match Orca's exactly. The confirmation shows the project's name and path.
 - A dispatched agent works in another repository, so its prompt also names the board folder, and `{path}` is absolute.

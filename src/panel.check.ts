@@ -37,7 +37,7 @@ export default defineCheck({
     return ready
   } } },
   confirmSharedBoard: { requests: { 'tasks.get': () => {
-    set(confirmation, { token: 'preview-only', description: 'Project: web-app (/code/web-app)\nworkspace.create\n{"projectId":"web","hostId":"local","name":"task-001","agent":"codex"}' })
+    set(confirmation, { token: 'preview-only', description: 'Project: "web-app" at "/code/web-app"\nworkspace.create\n{"projectId":"web","hostId":"local","name":"task-001","agent":"codex"}' })
     return { ...ready, workspaceId: '~/notes', settings: { ...DEFAULT_SETTINGS, boardPath: '~/notes', labelProjects: 'panel=web-app' } }
   } } },
   confirmCommand: { requests: { 'tasks.get': () => {
