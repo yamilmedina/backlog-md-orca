@@ -8,7 +8,10 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { HostMethods } from 'orca/host'
+import { cleanTask, configStatuses, watchBoard, type BoardData } from './board'
 import type { BacklogTask, PluginSettings, TaskSnapshot } from './protocol'
+
+export { configStatuses }
 
 const WATCH_ARGS = ['task', 'list', '--json', '--watch']
 const MAX_BUFFER = 16 * 1024 * 1024
@@ -105,41 +108,6 @@ function stringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string')
 }
 
-// Prefer configured statuses supplied by the CLI; this parser is only the config fallback.
-// Supported YAML subset: a top-level statuses key with a single-line flow sequence or
-// an indented block sequence, using plain, single-quoted or JSON-compatible double-quoted
-// strings. YAML aliases, anchors, multiline flow sequences and block scalars are unsupported.
-// Parse scalars explicitly so commas and quotes inside names stay intact.
-export function configStatuses(config: string): string[] {
-  const lines = config.split(/\r?\n/)
-  const index = lines.findIndex(line => /^statuses\s*:/.test(line))
-  if (index < 0) throw new Error('Backlog config has no statuses.')
-  const tail = lines[index].replace(/^statuses\s*:\s*/, '')
-  const scalar = (text: string): string => {
-    const value = text.trim()
-    if (value.startsWith('"')) return JSON.parse(value)
-    if (value.startsWith("'")) {
-      if (!value.endsWith("'")) throw new Error('Invalid quoted status.')
-      return value.slice(1, -1).replace(/''/g, "'")
-    }
-    return value.replace(/\s+#.*$/, '').trim()
-  }
-  let result: string[]
-  if (tail.startsWith('[')) {
-    const items = tail.match(/"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,\[\]]+/g) || []
-    result = items.filter(item => !item.trim().startsWith('#')).map(scalar)
-  } else {
-    result = []
-    for (const line of lines.slice(index + 1)) {
-      if (/^\S/.test(line) && !line.startsWith('#')) break
-      const match = line.match(/^\s+-\s+(.*)$/)
-      if (match) result.push(scalar(match[1]))
-    }
-  }
-  if (!stringList(result) || !result.length || result.some(item => !item)) throw new Error('Invalid Backlog statuses.')
-  return result
-}
-
 function taskList(value: unknown): BacklogTask[] {
   if (!Array.isArray(value) || !value.every(task => task && typeof task.id === 'string' &&
     typeof task.title === 'string' && typeof task.status === 'string' && stringList(task.labels))) {
@@ -224,6 +192,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     }
     return { kind: 'shared', id: board, root, invalid }
   }
+  let board: BoardData | undefined
+  let closeBoard: (() => void) | undefined
+  // True while the CLI supplies its own statuses; they win over config.yml.
+  let cliStatuses = false
   const readSettings = async (): Promise<PluginSettings> => {
     const next = { ...DEFAULT_SETTINGS }
     if (orca.grantedCapabilities.includes('settings:own') && orca.host.has('settings.get')) {
@@ -281,11 +253,16 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       projects: [...new Set(catalog.names.filter(name => tasks.some(task => !task.archived && hasLabel(task.labels, name))))].sort(),
       focusedProject: catalog.focusedProject
     } : {}
-    snapshot = { state, workspaceId: source(), tasks, statuses, message, settings: { ...settings }, showDone: settings.showDone, ...projects }
+    snapshot = { state, workspaceId: source(), tasks, statuses, message, settings: { ...settings }, showDone: settings.showDone,
+      ...(board ? { board: { priorities: board.priorities, types: board.types, milestones: board.milestones } } : {}), ...projects }
     orca.panels.post('tasks.changed', snapshot)
     updateCounter()
   }
   const stopWatch = async () => {
+    closeBoard?.()
+    closeBoard = undefined
+    board = undefined
+    cliStatuses = false
     const old = child
     child = undefined
     if (!old || old.exitCode !== null || old.signalCode !== null) return
@@ -334,6 +311,14 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       const binary = await resolveBacklog(settings.backlogPath, io)
       if (stopped || token !== generation) return
       if (!binary) { publish('cli-missing', 'Backlog CLI not found. Install Backlog.md or configure backlogPath.'); return }
+      // The CLI watcher does not report config or milestone edits, so read them here.
+      closeBoard = watchBoard(join(root, 'backlog'), next => {
+        if (stopped || token !== generation) return
+        board = next
+        // Before the first task list the data waits for the ready snapshot, so loading is posted once.
+        if (snapshot.state !== 'ready') return
+        publish('ready', snapshot.message, snapshot.tasks, !cliStatuses && next.statuses.length ? next.statuses : snapshot.statuses)
+      })
       const stream = new JsonValues()
       let stderr = ''
       let failed = false
@@ -343,6 +328,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
       const fail = (message: string, state: TaskSnapshot['state'] = 'cli-error') => {
         if (stopped || token !== generation || failed) return
         failed = true
+        closeBoard?.()
+        closeBoard = undefined
         publish(state, message)
         watch.kill('SIGTERM')
       }
@@ -361,8 +348,9 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
                 return
               }
               if (response.kind !== 'task-list') throw new Error('Expected a Backlog task-list response.')
-              const tasks = taskList(response.tasks)
+              const tasks = taskList(response.tasks).map(cleanTask)
               // CLI-provided configured statuses take precedence over the limited YAML fallback.
+              cliStatuses = stringList(response.statuses)
               const statuses = stringList(response.statuses) ? response.statuses :
                 configStatuses(await readFile(join(root, 'backlog/config.yml'), 'utf8'))
               if (stopped || token !== generation || failed) return
@@ -377,6 +365,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
         void responses.then(() => fail(`Backlog CLI watch stopped (${signal || code}).${stderr ? ` ${stderr.trim()}` : ''}`))
       })
     } catch (error) {
+      closeBoard?.()
+      closeBoard = undefined
       if (!stopped && token === generation) publish('cli-error', `Could not read Backlog.md: ${String(error)}`)
     }
   }
@@ -510,7 +500,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = disc
     const { operation } = action
     if (JSON.stringify(action) !== JSON.stringify(item.action)) throw new Error('Action changed. Review a new confirmation.')
     // A focus change may not have reached a refresh yet: look at the latest focus right before creating.
-    const place = await locate(focused ?? null)
+    let place: Source
+    let event: number
+    // Look again if focus moved during the lookup, so the newest focus is the one checked.
+    do { event = focusEvent; place = await locate(focused ?? null) } while (event !== focusEvent && !stopped)
     if (stopped || started !== generation || place.kind !== current.kind || place.id !== current.id) throw new Error('Workspace changed. Prepare the action again.')
     if (operation.method === 'workspace.create') await orca.host.call('workspace.create', operation.params)
     else await orca.host.call('terminal.create', operation.params)

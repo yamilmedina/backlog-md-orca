@@ -17,7 +17,7 @@ async function clean(view: Awaited<ReturnType<typeof draw>>) {
 
 test('groups follow snapshot order, hide the last status by default and show task metadata', async () => {
   const view = await draw()
-  assert.deepEqual(view.findAll({ type: 'Collapsible' }).map(item => item.label), ['Queued', 'In Review'])
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => item.label), ['Queued', 'In Review'])
   assert.deepEqual(view.findAll({ type: 'ListItem' }).map(item => item.label), ['TASK-001 · Build the list', 'TASK-002 · Polish keyboard navigation'])
   assert.ok(view.find({ type: 'Badge', text: 'accessibility' }))
   assert.ok(view.find({ type: 'Badge', text: 'high' }))
@@ -31,7 +31,7 @@ test('groups follow snapshot order, hide the last status by default and show tas
 
 test('showDone explicitly true reveals the configured last status and updates from events', async () => {
   const view = await draw({ ...ready, showDone: true })
-  assert.deepEqual(view.findAll({ type: 'Collapsible' }).map(item => item.label), ready.statuses)
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => item.label), ready.statuses)
   assert.ok(view.find({ type: 'ListItem', label: /TASK-003/ }))
   await view.post('tasks.changed', { ...ready, showDone: false })
   assert.equal(view.find({ type: 'ListItem', label: /TASK-003/ }), null)
@@ -325,5 +325,24 @@ test('a result that arrives after a board switch is not drawn on the new board',
     assert.equal(view.find({ type: 'Text', text: /Action created/ }), null)
     assert.equal(view.find({ type: 'EmptyState', label: 'Could not create it' }), null)
   }
+  await clean(view)
+})
+
+test('project, filters and search combine on a shared board, and the empty list says what to change', async () => {
+  const tasks = board.tasks.map((task, index) => ({ ...task, priority: index === 1 ? 'high' : 'low' }))
+  const view = await draw({ ...board, tasks })
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  await view.select({ label: 'Priority' }, 'v:high')
+  assert.deepEqual(idsOf(view), ['TASK-2'])
+  await view.select({ label: 'Priority' }, 'v:low')
+  assert.deepEqual(idsOf(view), ['TASK-1'])
+  // Following the focus keeps the filters.
+  await view.post('tasks.changed', { ...board, tasks, focusedProject: 'api-server' })
+  assert.deepEqual(idsOf(view), ['TASK-4'])
+  await view.select({ label: 'Project' }, 'none')
+  assert.deepEqual(idsOf(view), ['TASK-3'])
+  await view.select({ label: 'Priority' }, 'v:high')
+  assert.deepEqual(idsOf(view), [])
+  assert.match(String(view.find({ type: 'EmptyState', label: 'No matching tasks' })!.props.description), /another project or clear the filters/)
   await clean(view)
 })

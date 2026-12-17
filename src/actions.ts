@@ -27,9 +27,10 @@ export function hasLabel(labels: string[], name: string): boolean {
   return labels.some(label => label.trim().toLowerCase() === wanted)
 }
 
-// The focused project changes when a person moves between workspaces; the board itself does not.
+// The focused project changes when a person moves between workspaces, and filter data when a milestone
+// or config.yml is edited; neither changes the tickets an action is prepared for.
 export function sameBoard(a: TaskSnapshot | null, b: TaskSnapshot | null): boolean {
   if (!a || !b) return a === b
-  const board = ({ projects: _projects, focusedProject: _focused, ...rest }: TaskSnapshot) => JSON.stringify(rest)
+  const board = ({ projects: _projects, focusedProject: _focused, board: _board, ...rest }: TaskSnapshot) => JSON.stringify(rest)
   return a === b || board(a) === board(b)
 }

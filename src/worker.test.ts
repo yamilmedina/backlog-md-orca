@@ -896,6 +896,7 @@ test('a focus change keeps a reviewed action valid and does not count as a chang
     // prepare refuses when the snapshot changed meanwhile, so the focus fields must not count.
     const before = await env.get()
     assert.ok(sameBoard(before, { ...before, projects: ['other'], focusedProject: 'other' }))
+    assert.ok(sameBoard(before, { ...before, board: { priorities: [], types: [], milestones: [{ id: 'm-1', title: 'New' }] } }))
     assert.equal(sameBoard(before, { ...before, tasks: [] }), false)
     assert.equal(sameBoard(before, { ...before, workspaceId: 'other' }), false)
   } finally { await env.close() }
@@ -1194,4 +1195,69 @@ test('archived tickets do not name a project', async () => {
     await until(async () => (await env.get()).tasks[0]?.archived === true)
     assert.deepEqual((await env.get()).projects, [])
   } finally { await env.close() }
+})
+
+test('a shared board sends its own config and milestones with the projects, and an own board replaces them', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  const milestone = join(env.board, 'backlog/milestones/m-0 - first.md')
+  const titled = (title: string) => async () => (await env.get()).board?.milestones[0]?.title === title
+  try {
+    await env.ready()
+    await mkdir(join(env.board, 'backlog/milestones'))
+    await writeFile(milestone, '---\nid: m-0\ntitle: "First"\n---\n')
+    await until(titled('First'))
+    assert.deepEqual((await env.get()).projects, ['first-repo'])
+    await own.focus('own')
+    await until(shows(env, 'own'))
+    await until(async () => (await env.get()).board?.milestones.length === 0)
+    // The shared board is no longer watched.
+    await writeFile(milestone, '---\nid: m-0\ntitle: "Later"\n---\n')
+    await delay(400)
+    assert.deepEqual((await env.get()).board?.milestones, [])
+    await own.focus('main-first')
+    await until(titled('Later'))
+  } finally { await own.close() }
+})
+
+test('a milestone edit while an action is prepared does not refuse it', async () => {
+  const env = await sharedWorker()
+  let release: (() => void) | undefined
+  try {
+    await env.ready()
+    await until(async () => (await env.get()).board !== undefined)
+    const gate = new Promise<void>(resolve => { release = resolve })
+    env.host.respond('workspace.list', async () => { await gate; return { workspaces: env.workspaces, truncated: false } })
+    const preparing = env.worker.request('tasks.prepare', env.input) as Promise<Preview>
+    await mkdir(join(env.board, 'backlog/milestones'))
+    await writeFile(join(env.board, 'backlog/milestones/m-0 - first.md'), '---\nid: m-0\ntitle: "First"\n---\n')
+    // Panel requests are answered one at a time, so read the posts while prepare waits.
+    await until(async () => snapshotsOf(env.worker).at(-1)?.board?.milestones.length === 1)
+    release!()
+    assert.equal((await preparing).kind, 'preview')
+  } finally { release?.(); await env.close() }
+})
+
+test('a confirmation is refused when focus moves to another board during its last look at the focus', async () => {
+  const env = await sharedWorker()
+  const own = await ownBoard(env)
+  try {
+    await env.ready()
+    const reviewed = await env.worker.request('tasks.prepare', env.input) as Preview
+    let moving: Promise<unknown> | undefined
+    let calls = 0
+    env.host.respond('workspace.list', async () => {
+      // The first call belongs to preparing again, the second to the last look.
+      if (++calls === 2) {
+        env.host.respond('workspace.readContext', context('own'))
+        moving = env.worker.emit('workspace.changed', { context: context('own') })
+        await delay(20)
+      } else if (calls > 2) await delay(200)
+      return { workspaces: env.workspaces, truncated: false }
+    })
+    await assert.rejects(env.worker.request('tasks.confirm', { token: reviewed.token }), /changed/)
+    assert.ok(moving)
+    await moving
+    assert.deepEqual(env.created(), [])
+  } finally { await own.close() }
 })

@@ -3,6 +3,8 @@ import {
   Markdown, Select, plugin, read, Row, set, Stack, Text, type PanelContext
 } from 'orca'
 import { agents, DISPATCH_UNAVAILABLE, hasLabel, sameBoard } from './actions'
+import { currentFilters, FiltersPanel } from './filters-panel'
+import { activeFilters, matchesFilters, visibleStatuses } from './filters'
 import type { ActionInput, ActionPreview, BacklogTask, ProjectChoice, TaskSnapshot } from './protocol'
 
 const snapshot = atom<TaskSnapshot | null>(null)
@@ -134,8 +136,10 @@ export default function Panel() {
   const wanted = chosen === 'current' ? focus : chosen.startsWith('project:') ? chosen.slice('project:'.length) : null
   const inProject = (task: BacklogTask) => chosen === 'none' ? !names!.some(name => hasLabel(task.labels, name)) : wanted === null || hasLabel(task.labels, wanted)
   const filtered = chosen === 'none' || wanted !== null
-  const statuses = value.showDone === true ? value.statuses : value.statuses.slice(0, -1)
-  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && inProject(task) && matches(task, query))
+  const statuses = visibleStatuses(value)
+  const current = currentFilters(value, statuses)
+  const narrowed = Boolean(query) || activeFilters(current.filters) > 0
+  const tasks = value.tasks.filter(task => !task.archived && statuses.includes(task.status) && inProject(task) && matches(task, query) && matchesFilters(task, current.filters))
   return <Stack gap="md">
     <Heading>Backlog.md</Heading>
     <Input key="search" label="Search tasks" type="search" placeholder="Search id, title or label"
@@ -146,9 +150,10 @@ export default function Panel() {
       disabled={read(busy)} onChange={value => { set(chosenAgent, value); set(feedback, null) }} />
     {!availableAgents.length ? <Text>No accepted agents in the Agents setting.</Text> : null}
     {value.settings?.startCommand.trim() ? <Text muted>{DISPATCH_UNAVAILABLE}</Text> : null}
+    <FiltersPanel snapshot={value} current={current} />
     {query ? <Button variant="ghost" onPress={() => set(search, '')}>Clear search</Button> : null}
-    {!tasks.length ? <EmptyState title={query || filtered ? 'No matching tasks' : 'No tasks to show'}
-      description={query ? 'Try another id, title or label.' : filtered ? 'Choose another project.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
+    {!tasks.length ? <EmptyState title={narrowed || filtered ? 'No matching tasks' : 'No tasks to show'}
+      description={narrowed ? `Try another search${filtered ? ', choose another project' : ''} or clear the filters.` : filtered ? 'Choose another project.' : value.showDone === true ? 'This workspace has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} /> : null}
     {statuses.map(status => {
       const items = tasks.filter(task => task.status === status)
       return <Collapsible key={status} title={status} description={`${items.length} tasks`} defaultOpen>
